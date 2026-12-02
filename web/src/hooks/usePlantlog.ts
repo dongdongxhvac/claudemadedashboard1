@@ -207,6 +207,45 @@ export function usePlantlogBuildingDaily(daysBack: number = 14) {
   });
 }
 
+export type PlantlogComplianceStatus = 'on_time' | 'synced_late' | 'late' | 'missing';
+
+/** One row of plantlog_compliance_log (migration 0170): how one building did
+ *  in one window of one weekday. Written by the plantlog poller, which
+ *  rewrites the past 7 days every hour so late uploads land on their day. */
+export type PlantlogComplianceLogRow = {
+  et_day: string;                 // YYYY-MM-DD (ET)
+  window_key: 'am' | 'pm';
+  building: string;
+  status: PlantlogComplianceStatus;
+  first_entry: string | null;     // 'HH:MM:SS' ET — first entry of the window
+  synced_at: string | null;       // when that round reached the dashboard
+};
+
+/** Per-building compliance history for the last `daysBack` calendar days.
+ *  14 buildings x 2 windows x weekdays — 30 days is ~620 rows, under the
+ *  1000-row PostgREST cap. */
+export function usePlantlogComplianceLog(daysBack: number = 14) {
+  return useQuery({
+    queryKey: ['plantlog_compliance_log', daysBack],
+    queryFn: async (): Promise<PlantlogComplianceLogRow[]> => {
+      const since = new Date();
+      since.setDate(since.getDate() - daysBack);
+      const sinceStr = since.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+      const { data, error } = await supabase
+        .from('plantlog_compliance_log')
+        .select('et_day, window_key, building, status, first_entry, synced_at')
+        .gte('et_day', sinceStr)
+        .order('et_day')
+        .order('building')
+        .order('window_key');
+      if (error) throw error;
+      return (data ?? []) as PlantlogComplianceLogRow[];
+    },
+    staleTime: 60_000,
+    refetchInterval: 5 * 60_000,
+  });
+}
+
 export type PlantlogDailyBuildingAmPm = {
   et_day: string;
   building: string;

@@ -23,6 +23,7 @@ import {
   type PlantlogUserBuildingVisit,
 } from '../hooks/usePlantlog';
 import { Section } from './Section';
+import { PlantlogComplianceLog } from './PlantlogComplianceLog';
 
 type Period = '4d' | '7d' | '14d';
 const PERIODS: { key: Period; label: string; days: number }[] = [
@@ -297,6 +298,9 @@ export function PlantlogRoundsPanel() {
             </table>
           </div>
 
+          {/* Per-building AM / PM compliance history (plantlog_compliance_log). */}
+          <PlantlogComplianceLog days={days} />
+
           {/* Daily round efficiency — start / end / entries / span per engineer.
               Each engineer row is click-to-expand for a per-building breakdown
               of how long they spent at each building. */}
@@ -558,7 +562,7 @@ function ComplianceChip({ w, label }: { w: PlantlogComplianceWindow; label: stri
     bg = 'rgba(239,68,68,0.15)';
     fg = 'var(--color-danger)';
     txt = `${label} ✗ ${ok}/${total}`;
-    title = `${label} window — deadline ${w.deadlineLabel} ET PASSED. ${w.missing.length} building(s) missing: ${w.missing.join(', ')}. Email alert sent to jie.lao@cwservices.com.`;
+    title = `${label} window — deadline ${w.deadlineLabel} ET PASSED. ${w.missing.length} building(s) missing: ${w.missing.join(', ')}. ${w.key === 'pm' ? 'The PM alert email goes out after the 7 PM pull, so end-of-shift uploads are counted.' : 'Email alert sent to jie.lao@cwservices.com.'}`;
   }
   return (
     <span
