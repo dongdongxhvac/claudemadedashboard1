@@ -27,6 +27,13 @@ when their first entry was) and which still have nothing. That email goes
 out whenever an AM alert was sent that day, even with nothing missing in
 the PM window.
 
+PM timing (user 2026-12-02, after the 12-01 alert listed 13 buildings that
+had all done the round): the 9:30 crew uploads at the end of the shift or
+the next morning, so the PM alert is sent from the 7 PM pull, not the 6 PM
+one, and the first run of the next weekday re-checks every building it
+listed and sends a short "PM recheck" email (dedupe: rechecked_at on the
+alert row, migration 0171).
+
 History (user 2026-11-23, "keep the log too by buildings"): every run also
 rewrites plantlog_compliance_log (migration 0170) for the past 7 days — one
 row per (day, window, building) with on_time / synced_late / late / missing,
@@ -52,10 +59,16 @@ ALERT_RECIPIENT = "jie.lao@cwservices.com"
 AM_DEADLINE = time(10, 30)   # 10:30am — 7am crew morning rounds
 PM_DEADLINE = time(17, 55)   #  5:55pm — 9:30am crew afternoon rounds
 PM_ROUND_START = time(12, 0)  # an entry from noon on belongs to the PM round
+# The PM alert waits for the 7 PM pull (the last of the day) so end-of-shift
+# uploads are in. The deadline for the round itself stays 17:55.
+PM_CHECK_AFTER = time(18, 55)
+# How far back the next-morning recheck looks for a PM alert (covers Fri->Mon
+# and a long weekend).
+PM_RECHECK_LOOKBACK_DAYS = 5
 
 # The deadline check runs on the first hourly poll after each deadline. When
 # no alert row records the exact moment, the log assumes these.
-NOMINAL_CHECK = {"am": time(11, 5), "pm": time(18, 5)}
+NOMINAL_CHECK = {"am": time(11, 5), "pm": time(19, 5)}
 # The records report reaches back 7 days; older days cannot change any more.
 LOG_LOOKBACK_DAYS = 7
 
@@ -176,36 +189,62 @@ def _h12(t: time | str) -> str:
     return t.strftime("%I:%M %p").lstrip("0")
 
 
-def _am_recheck_lines(am_listed: list[str], first: dict[str, str]) -> tuple[list[str], int]:
-    """Body lines re-checking the buildings the AM alert listed, and how
-    many of them turned out to be logged before the AM deadline."""
-    am_deadline_str = AM_DEADLINE.strftime("%H:%M:%S")
+def _recheck_lines(window_key: str, listed: list[str],
+                   first: dict[str, str]) -> tuple[list[str], int]:
+    """Body lines re-checking the buildings an alert listed, and how many of
+    them turned out to be logged before that window's deadline.
+
+    first — AM: building -> first entry of the day; PM: building -> first
+    afternoon entry of the day."""
     pm_start = PM_ROUND_START.strftime("%H:%M:%S")
+    if window_key == "am":
+        deadline_t, intro = AM_DEADLINE, "AM recheck: this morning's alert listed"
+        none_text = "still no round logged today"
+    else:
+        deadline_t, intro = PM_DEADLINE, "The PM alert listed"
+        none_text = "still no afternoon round logged"
+    deadline_str = deadline_t.strftime("%H:%M:%S")
     on_time = 0
-    lines = [
-        f"AM recheck: this morning's alert listed "
-        f"{len(am_listed)} building(s). Now:",
-        "",
-    ]
-    for b in am_listed:
+    lines = [f"{intro} {len(listed)} building(s). Now:", ""]
+    for b in listed:
         t = first.get(b)
         if t is None:
-            lines.append(f"  • {b}: still no round logged today")
-        elif t <= am_deadline_str:
+            lines.append(f"  • {b}: {none_text}")
+        elif t <= deadline_str:
             on_time += 1
             lines.append(f"  • {b}: in, first entry {_h12(t)} (synced late)")
-        elif t < pm_start:
-            lines.append(f"  • {b}: late, first entry {_h12(t)} "
-                         f"(after the {_h12(AM_DEADLINE)} deadline)")
-        else:
+        elif window_key == "am" and t >= pm_start:
             lines.append(f"  • {b}: no morning round "
                          f"(first entry today {_h12(t)})")
+        else:
+            lines.append(f"  • {b}: late, first entry {_h12(t)} "
+                         f"(after the {_h12(deadline_t)} deadline)")
     lines.extend([
         "",
-        f"{on_time} of {len(am_listed)} were logged before "
-        f"{_h12(AM_DEADLINE)} and reached the dashboard after the AM check.",
+        f"{on_time} of {len(listed)} were logged before {_h12(deadline_t)} "
+        f"and reached the dashboard after the {window_key.upper()} check.",
     ])
     return lines, on_time
+
+
+def _smtp_send(subject: str, body_lines: list[str]) -> bool:
+    """Send one plain-text email to ALERT_RECIPIENT. False = not configured."""
+    user = os.environ.get("GMAIL_USER", "").strip()
+    pw = os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", "")
+    if not user or not pw:
+        print("WARN: GMAIL_USER / GMAIL_APP_PASSWORD not set — skipping "
+              "compliance email", file=sys.stderr)
+        return False
+    msg = EmailMessage()
+    msg["From"] = user
+    msg["To"] = ALERT_RECIPIENT
+    msg["Subject"] = subject
+    msg.set_content("\n".join(body_lines))
+    with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as s:
+        s.starttls()
+        s.login(user, pw)
+        s.send_message(msg)
+    return True
 
 
 def _send_email(window_label: str, et_day: date, deadline_t: time,
@@ -213,13 +252,6 @@ def _send_email(window_label: str, et_day: date, deadline_t: time,
                 am_recheck: tuple[list[str], dict[str, str]] | None = None) -> None:
     """am_recheck = (buildings the AM alert listed, first entry per building
     today); only passed for the PM email."""
-    user = os.environ.get("GMAIL_USER", "").strip()
-    pw = os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", "")
-    if not user or not pw:
-        print("WARN: GMAIL_USER / GMAIL_APP_PASSWORD not set — skipping "
-              "compliance email", file=sys.stderr)
-        return
-
     subject = (f"[Plantlog compliance] {window_label} {et_day.isoformat()} "
                f"— {len(missing)} building(s) missing")
     body_lines = [
@@ -243,14 +275,20 @@ def _send_email(window_label: str, et_day: date, deadline_t: time,
     body_lines.append("")
     if am_recheck is not None:
         am_listed, first = am_recheck
-        recheck_lines, on_time = _am_recheck_lines(am_listed, first)
+        recheck_lines, on_time = _recheck_lines("am", am_listed, first)
         body_lines.extend(recheck_lines)
         body_lines.append("")
         subject += f" · AM recheck {on_time}/{len(am_listed)} in on time"
-    elif window_label == "AM":
+    if window_label == "AM":
         body_lines.extend([
             ("Rounds that were done but have not synced yet are checked "
              "again at the PM check and reported in that email."),
+            "",
+        ])
+    elif missing:
+        body_lines.extend([
+            ("Rounds that were done but have not synced yet are checked "
+             "again on the next weekday morning and reported then."),
             "",
         ])
     body_lines.extend([
@@ -259,18 +297,53 @@ def _send_email(window_label: str, et_day: date, deadline_t: time,
         "",
         "— Dashboard PLANTLOG-Poller",
     ])
-    msg = EmailMessage()
-    msg["From"] = user
-    msg["To"] = ALERT_RECIPIENT
-    msg["Subject"] = subject
-    msg.set_content("\n".join(body_lines))
+    if _smtp_send(subject, body_lines):
+        print(f"[ok] sent {window_label} compliance email to {ALERT_RECIPIENT}: "
+              f"{len(missing)} missing")
 
-    with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as s:
-        s.starttls()
-        s.login(user, pw)
-        s.send_message(msg)
-    print(f"[ok] sent {window_label} compliance email to {ALERT_RECIPIENT}: "
-          f"{len(missing)} missing")
+
+def _recheck_previous_pm(client, et_day: date) -> None:
+    """Next-morning follow-up: report on every building the most recent
+    earlier PM alert listed, once."""
+    since = et_day - timedelta(days=PM_RECHECK_LOOKBACK_DAYS)
+    res = client.table("plantlog_compliance_alerts") \
+        .select("id, et_day, missing_buildings, rechecked_at") \
+        .eq("window_key", "pm") \
+        .lt("et_day", et_day.isoformat()) \
+        .gte("et_day", since.isoformat()) \
+        .order("et_day", desc=True) \
+        .limit(1) \
+        .execute()
+    if not res.data:
+        return
+    alert = res.data[0]
+    listed = list(alert.get("missing_buildings") or [])
+    if alert.get("rechecked_at") or not listed:
+        return
+    # Claim it: only the run that flips rechecked_at from null sends.
+    claim = client.table("plantlog_compliance_alerts") \
+        .update({"rechecked_at": datetime.now(ZoneInfo("UTC")).isoformat()}) \
+        .eq("id", alert["id"]) \
+        .is_("rechecked_at", "null") \
+        .execute()
+    if not claim.data:
+        return
+    alert_day = date.fromisoformat(alert["et_day"])
+    _first, first_pm = _first_entries_today(client, alert_day)
+    lines, on_time = _recheck_lines("pm", listed, first_pm)
+    subject = (f"[Plantlog compliance] PM recheck {alert_day.isoformat()} "
+               f"— {on_time}/{len(listed)} in on time")
+    body_lines = [
+        f"Plantlog compliance — PM recheck for {alert_day.isoformat()} "
+        f"(deadline {_h12(PM_DEADLINE)} ET).",
+        "",
+        *lines,
+        "",
+        "— Dashboard PLANTLOG-Poller",
+    ]
+    if _smtp_send(subject, body_lines):
+        print(f"[ok] sent PM recheck email for {alert_day}: "
+              f"{on_time}/{len(listed)} in on time")
 
 
 def window_status(entries: list[tuple[str, datetime]], window_key: str,
@@ -430,8 +503,15 @@ def run_compliance_checks(client) -> None:
         print("[skip] compliance: no expected buildings observed yet")
         return
 
+    # Yesterday's (or Friday's) PM alert, re-checked on the first run of the
+    # day. Its own failure never blocks today's checks.
+    try:
+        _recheck_previous_pm(client, et_day)
+    except Exception as e:
+        print(f"WARN: PM recheck failed: {e}", file=sys.stderr)
+
     first, first_pm = _first_entries_today(client, et_day)
-    pm_due = now_et.time() >= PM_DEADLINE
+    pm_due = now_et.time() >= PM_CHECK_AFTER
     # Read before the AM block below can claim a row in this same run: the
     # recheck is only worth sending for an alert that went out earlier.
     am_listed = _alerted_buildings(client, et_day, "am") if pm_due else None
@@ -452,7 +532,8 @@ def run_compliance_checks(client) -> None:
             print("[ok] AM compliance: all buildings synced before "
                   "10:30am ET")
 
-    # PM window — after 17:55. Also re-checks what the AM alert listed.
+    # PM window — deadline 17:55, checked at the 7 PM pull so end-of-shift
+    # uploads are in. Also re-checks what the AM alert listed.
     if pm_due:
         missing = _missing_buildings(expected, first_pm, PM_DEADLINE)
         if missing or am_listed:
