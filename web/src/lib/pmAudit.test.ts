@@ -5,7 +5,7 @@ declare const process: { exitCode?: number };
 
 import {
   addDays, weekLabel, weeksEnding, fmtHours, shortName, fmtClosed, coveTaskUrl, flagChip, goodChip, rowChips, joinQueue, filterQueue, nextOpen,
-  weekStats, ratesOf, buildScorecard, buildTimeline, noteSourceLabel, parsePill, weekStartOf, bucketOf, buildWeekTime, engineerKeys, rosterKey, easternDay, weekFirstDay, weekDays, auditWeekLabel, auditWeekKeyOf, rosterPeople, worksOn, dayMarks, weekTotal, netTotal, lowWeek, ptoHoursInWeek, missingDays, needsAttention, attentionOf, expectedEngineers, bucketSplit, fmtH, workTypeOf, sumTypeHours, buildHoursSplit,
+  weekStats, ratesOf, buildScorecard, buildTimeline, noteSourceLabel, parsePill, weekStartOf, bucketOf, buildWeekTime, engineerKeys, rosterKey, easternDay, weekFirstDay, weekDays, auditWeekLabel, auditWeekKeyOf, rosterPeople, worksOn, dayMarks, weekTotal, netTotal, lowWeek, ptoHoursInWeek, missingDays, needsAttention, attentionOf, expectedEngineers, bucketSplit, holidayHoursInWeek, dayLength, fmtH, workTypeOf, sumTypeHours, buildHoursSplit,
   type FlagRow, type QueueEntry, type Review, type ScoreClose, type ScoreRow, type LaborItem,
 } from './pmAudit.ts';
 
@@ -343,6 +343,22 @@ eq('yellow name: strong when the total is flagged, light when only a day is miss
 eq('on-demand: a title with the word PM counts as PMs, a time of day does not', ['EAHU Q4 PM', 'pm on ahu 3', 'Quarterly PMs 215', 'meet vendor 3 PM', 'vendor at 3pm', 'pump 2 alarm 2:30 pm', 'rpm sensor'].map(od),
   ['pm', 'pm', 'pm', 'odt_a', 'odt_a', 'odt_r', 'odt_r']);
 eq('on-demand: glycol and drip drums count as PMs', ['glycol', 'Glycol top off 215', 'drip drums', 'empty drip drum at 650', 'Drip-drums check'].map(od), ['pm', 'pm', 'pm', 'pm', 'pm']);
+// company holidays: Thanksgiving week 2026, Mon Nov 23 … Sun Nov 29 (Thu 26 and Fri 27 are holidays)
+const hol = new Map([['2026-11-26', 'Thanksgiving'], ['2026-11-27', 'Day after Thanksgiving']]);
+const tgMarks = (byDay: number[], crew: 'sunday' | 'saturday' | null, firstDay: string, rows: ReturnType<typeof pto>[] = []) =>
+  dayMarks(byDay, firstDay, { weekFirst: firstDay, crew, pto: rows, today: '2026-12-03', holidays: hol }).map((m) => (m ? `${m.tone}:${m.label}` : null));
+eq('holiday: a scheduled day with no hours is a holiday, not a missing day', tgMarks([7, 7, 7, 0, 0, 0, 0], null, '2026-11-23'), [null, null, null, 'green:Hol', 'green:Hol', null, null]);
+eq('holiday: inside a vacation the holiday still shows as the holiday', tgMarks([0, 0, 0, 0, 0, 0, 0], null, '2026-11-23', [pto({ starts_on: '2026-11-23', ends_on: '2026-11-29', hours: 24 })]),
+  ['green:Vac', 'green:Vac', 'green:Vac', 'green:Hol', 'green:Hol', 'green:Vac', 'green:Vac']);
+eq('holiday: worked, or not a scheduled day for the crew, says nothing', [tgMarks([7, 7, 7, 8, 0, 0, 0], null, '2026-11-23')[3], tgMarks([9, 9, 9, 9, 0, 0, 0], 'sunday', '2026-11-22')[4], tgMarks([0, 0, 0, 9, 0, 0, 9], 'saturday', '2026-11-22').slice(3, 6)],
+  [null, null, [null, 'green:Hol', 'green:Hol']]);
+eq('holiday hours toward the 32: a full day per scheduled holiday not worked', [dayLength(null), dayLength('sunday'),
+  holidayHoursInWeek([7, 7, 7, 0, 0, 0, 0], '2026-11-23', { weekFirst: '2026-11-23', crew: null, holidays: hol }),
+  holidayHoursInWeek([7, 7, 7, 8, 0, 0, 0], '2026-11-23', { weekFirst: '2026-11-23', crew: null, holidays: hol }),
+  holidayHoursInWeek([0, 0, 0, 9, 0, 0, 9], '2026-11-22', { weekFirst: '2026-11-22', crew: 'saturday', holidays: hol }),
+  holidayHoursInWeek([9, 9, 9, 9, 0, 0, 0], '2026-11-22', { weekFirst: '2026-11-22', crew: 'sunday', holidays: hol })], [8, 10, 16, 8, 20, 0]);
+eq('holiday: a request that runs past the week is spread over working days that are not holidays',
+  ptoHoursInWeek([pto({ starts_on: '2026-11-25', ends_on: '2026-11-30', hours: 16 })], '2026-11-23', null, hol), 8);
 // the pop-up behind a kind's hours: who and which tasks
 const wtSplit = buildWeekTime([
   li({ task_no: 'PM-R1', task_name: 'pump leak', bucket: 'on_demand', hours: 3 }),

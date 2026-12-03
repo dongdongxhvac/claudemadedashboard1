@@ -7,13 +7,17 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSPr
 import { createPortal } from 'react-dom';
 import { useAuditEngineers, useAuditPto, useAuditWeekRange, useAuditWeekTime } from '../../hooks/usePmAudit';
 import {
-  BUCKETS, LOW_WEEK_HOURS, bucketSplit, SITE_LABEL, addDays, auditWeekLabel, bucketOf, buildWeekTime, attentionOf, dayLabel, dayMarks, easternDay, expectedEngineers, fmtH, fmtStamp, kindLabel, lowWeek, netTotal, pct, ptoHoursInWeek,
+  BUCKETS, LOW_WEEK_HOURS, bucketSplit, SITE_LABEL, addDays, auditWeekLabel, bucketOf, buildWeekTime, attentionOf, dayLabel, dayMarks, easternDay, expectedEngineers, fmtH, fmtStamp, holidayHoursInWeek, kindLabel, lowWeek, netTotal, pct, ptoHoursInWeek,
   rosterKey, shortName, weekDays, weekFirstDay, weekLabel, weekTotal,
   type Bucket, type BucketSplit, type DayMark, type LaborItem, type OtherPerson, type PtoRow, type TechWeek,
 } from '../../lib/pmAudit';
 import { AuditShell, Notice, Panel, Soft, StatTile } from './AuditUi';
 import { A, BUCKET_COLOR, buttonStyle, cardStyle, tdStyle, thStyle, tileGrid } from './auditTheme';
+import { BMR_HOLIDAYS } from '../../lib/bmrHolidays';
 import { useAuditParams } from './useAuditParams';
+
+/** The company (BMR) holidays, both sites: a paid day off, never a missing day. */
+const HOLIDAYS: ReadonlyMap<string, string> = new Map(BMR_HOLIDAYS.map((h) => [h.date, h.name]));
 
 const num = { ...tdStyle, padding: '14px 5px', textAlign: 'right' as const, fontVariantNumeric: 'tabular-nums' as const, whiteSpace: 'nowrap' as const };
 const thNum = { ...thStyle, padding: '12px 5px', textAlign: 'right' as const, letterSpacing: '0.02em', verticalAlign: 'bottom' as const, lineHeight: 1.35 };
@@ -87,8 +91,8 @@ function LoggedCell({ t, low, ptoHours }: { t: TechWeek; low: boolean; ptoHours:
   const total = t.logged === null && !low && t.double <= 0 ? null : weekTotal(t);
   const why = [
     t.double > 0 ? `${fmtH(weekTotal(t), false)} h in Cove − ${fmtH(t.double, false)} h double-booked = ${fmtH(netTotal(t), false)} h` : '',
-    low ? `Under ${LOW_WEEK_HOURS} h for the week${ptoHours > 0 ? `, even with ${fmtH(ptoHours, false)} h of approved PTO` : ''}`
-      : ptoHours > 0 ? `Plus ${fmtH(ptoHours, false)} h of approved PTO this week` : '',
+    low ? `Under ${LOW_WEEK_HOURS} h for the week${ptoHours > 0 ? `, even with ${fmtH(ptoHours, false)} h of approved PTO and holidays` : ''}`
+      : ptoHours > 0 ? `Plus ${fmtH(ptoHours, false)} h of approved PTO and holidays this week` : '',
   ].filter(Boolean).join(' · ');
   return (
     <td style={{ ...num, fontWeight: 700, color: total === null ? A.faint : undefined }} title={why || undefined}>
@@ -333,7 +337,7 @@ function PrintSheet({ rows, days, firstDay, rangeLabel, siteLabel, showSite, inP
                 return (
                   <td key={i}>
                     {h > 0 ? (m?.tone === 'red' ? <span className="aps-red">{fmtH(h)}</span> : fmtH(h))
-                      : m?.tone === 'green' ? <span className="aps-pto">PTO</span> : m?.tone === 'red' ? <span className="aps-zero">0</span> : ''}
+                      : m?.tone === 'green' ? <span className="aps-pto">{m.holiday ? 'HOL' : 'PTO'}</span> : m?.tone === 'red' ? <span className="aps-zero">0</span> : ''}
                   </td>
                 );
               })}
@@ -407,8 +411,9 @@ export default function AuditWeek() {
     const weekFirst = weekFirstDay(week, t.site_code);
     return {
       t,
-      marks: who && pto ? dayMarks(t.byDay, firstDay, { weekFirst, crew: who.crew, pto, today }) : null,
-      ptoHours: who && pto ? ptoHoursInWeek(pto, weekFirst, who.crew) : 0,
+      marks: who && pto ? dayMarks(t.byDay, firstDay, { weekFirst, crew: who.crew, pto, today, holidays: HOLIDAYS }) : null,
+      // approved PTO plus paid holidays: both count toward the 32
+      ptoHours: who && pto ? ptoHoursInWeek(pto, weekFirst, who.crew, HOLIDAYS) + holidayHoursInWeek(t.byDay, firstDay, { weekFirst, crew: who.crew, holidays: HOLIDAYS }) : 0,
     };
   }) : []), [wt, week, firstDay, roster, ptoQ.data, ptoByUser, today]);
   const scale = wt ? Math.max(0, ...wt.techs.map((t) => Math.max(t.logged ?? 0, t.placed))) : 0;
@@ -589,7 +594,7 @@ export default function AuditWeek() {
             <div style={{ marginBottom: 6 }}>
               <strong>Days against the PTO calendar.</strong>{' '}
               <span style={{ background: A.greenSoft, color: A.greenDark, fontWeight: 600, borderRadius: 4, padding: '0 4px' }}>Vac</span> green: no hours that day and a
-              whole-day approved request on the calendar (the label is its type).{' '}
+              whole-day approved request on the calendar (the label is its type), or a company holiday on a scheduled day (Hol).{' '}
               <span style={{ background: A.redSoft, color: A.redDark, fontWeight: 600, borderRadius: 4, padding: '0 4px' }}>0</span> red: a scheduled day with no hours and
               nothing approved to cover it, or hours logged on a whole-day PTO day. Scheduled days come from the shift on each profile (Sun–Wed crew,
               Wed–Sat crew, otherwise Monday to Friday); days off stay blank, and today is not judged yet. Hover a mark for the reason.
@@ -601,7 +606,7 @@ export default function AuditWeek() {
               <span style={{ borderBottom: `2px solid ${A.orange}` }}>underlined</span> where they sit in the day columns, and set apart when you open a name.
               The catch-all unscheduled-task tasks are left out: they take one entry per small job.
               A <span style={{ background: A.redSoft, color: A.redDark, fontWeight: 600, borderRadius: 4, padding: '0 4px' }}>Logged</span> total
-              under {LOW_WEEK_HOURS} h is highlighted once the week is over; approved PTO hours that week count toward the {LOW_WEEK_HOURS}.
+              under {LOW_WEEK_HOURS} h is highlighted once the week is over; approved PTO hours that week, and a full day for each company holiday not worked, count toward the {LOW_WEEK_HOURS}.
               A <span style={{ background: A.yellow, borderRadius: 3, padding: '0 4px', color: A.ink, fontWeight: 600 }}>name</span> is highlighted when its total is flagged, and{' '}
               <span style={{ background: A.yellowLight, borderRadius: 3, padding: '0 4px', color: A.ink, fontWeight: 600 }}>lightly</span> when the total is fine but a scheduled day has no hours logged.
             </div>

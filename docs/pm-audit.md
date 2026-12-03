@@ -517,3 +517,20 @@ under the header row (`.audit-week-row > td` in `index.css`, `top: var(--audit-h
 the header with a ResizeObserver and sets the variable on the table). All rows stick at the same line and a
 later row paints over an earlier one, so an open engineer's totals stay in view while their entries scroll,
 until the next engineer's row arrives and takes the line.
+
+### Company holidays on the Week tab (2026-12-03, manager: "plug in holiday too")
+
+Thanksgiving week showed a red 0 on Thursday and Friday for everyone. The Week tab now reads the BMR
+holiday list both sites already share (`web/src/lib/bmrHolidays.ts`, the PTO panel's list; a holiday is a
+paid day off at both sites and is never charged to PTO):
+
+- `dayMarks(…, { holidays })`: a holiday on one of the person's scheduled days with no hours is green
+  **Hol** (the tooltip names it), never a red 0 — inside a vacation too. A holiday that was worked shows its
+  hours as usual; a holiday on a day off stays blank.
+- `holidayHoursInWeek`: a full day (`dayLength`: 10 h for the Sun–Wed and Wed–Sat crews, 8 h otherwise) for
+  each such holiday counts toward the 32 with approved PTO. `ptoHoursInWeek` leaves holidays out when it
+  spreads a request that runs past the week.
+- The print sheet prints **HOL** on those days (PTO still prints without its kind).
+
+Real rows, week key 2026-11-23: red 0 days 21 → 3 at UPark and 26 → 4 at Binney; strong-yellow names 8 → 2
+and 12 → 5. To change the holidays, edit `BMR_HOLIDAYS`.

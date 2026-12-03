@@ -28,7 +28,8 @@ the task entries we hold — those miss open work orders. `/audit` opens on the 
 shop (the table alone — engineer, hours per day, Total — no title or footnote, 0.25 in margins, type as
 large as one landscape page allows, in colour, PTO shown without its kind). Logged / Total reads
 "25.8 −1.5": the total bigger, double-booked hours smaller after it; a week under 32 h net, approved PTO
-hours counted in, is highlighted red, and the name goes yellow for that or for a scheduled day with no hours — verify print changes with a headless Chrome `--print-to-pdf` render.
+and company-holiday hours (`bmrHolidays.ts`) counted in, is highlighted red, and the name goes yellow for that or for a
+scheduled day with no hours (a holiday is green Hol, never a missing day) — verify print changes with a headless Chrome `--print-to-pdf` render.
 
 ## Training — 8-week board (Admin › User Profiles › Tracker)
 

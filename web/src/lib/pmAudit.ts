@@ -858,7 +858,7 @@ export function worksOn(crew: Crew | undefined, day: string): boolean {
 export type PtoRow = { user_id: string; type: string; status: string; starts_on: string; ends_on: string; hours: number | null };
 
 /** Green: the day agrees with the PTO calendar. Red: it does not. */
-export type DayMark = { tone: 'green' | 'red'; label: string; why: string };
+export type DayMark = { tone: 'green' | 'red'; label: string; why: string; holiday?: boolean };
 
 const PTO_SHORT: Record<string, string> = { vacation: 'Vac', sick: 'Sick', personal: 'Pers', bereavement: 'Brv', holiday: 'Hol', unpaid: 'Unpd', leave: 'Lv', short_term: 'STD', jury_duty: 'Jury' };
 const PTO_WORD: Record<string, string> = { vacation: 'vacation', sick: 'sick', personal: 'personal', bereavement: 'bereavement', holiday: 'holiday', unpaid: 'unpaid', leave: 'leave', short_term: 'short-term leave', jury_duty: 'jury duty' };
@@ -881,7 +881,7 @@ function partialDay(r: PtoRow): boolean {
  *  page there is a column outside it. */
 export function dayMarks(
   byDay: number[], firstDay: string,
-  o: { weekFirst: string; crew: Crew; pto: PtoRow[]; today: string },
+  o: { weekFirst: string; crew: Crew; pto: PtoRow[]; today: string; holidays?: ReadonlyMap<string, string> },
 ): (DayMark | null)[] {
   const weekLast = addDays(o.weekFirst, 6);
   return byDay.map((hours, i) => {
@@ -891,6 +891,10 @@ export function dayMarks(
     const approved = on.filter((r) => r.status === 'approved');
     const whole = approved.find((r) => !partialDay(r));
     if (hours <= 0) {
+      // A company holiday on a scheduled day is a paid day off: nothing is
+      // missing, and it is not charged to PTO even inside a vacation.
+      const holiday = o.holidays?.get(day);
+      if (holiday && worksOn(o.crew, day)) return { tone: 'green', label: 'Hol', why: `No hours logged — company holiday: ${holiday}`, holiday: true };
       if (whole) return { tone: 'green', label: PTO_SHORT[whole.type] ?? 'PTO', why: `No hours logged — ${PTO_WORD[whole.type] ?? whole.type} on the PTO calendar` };
       if (!worksOn(o.crew, day)) return null;
       const part = approved.reduce((a, r) => a + Number(r.hours ?? 0), 0);
@@ -1103,7 +1107,7 @@ export function weekTotal(t: Pick<TechWeek, 'logged' | 'placed'>): number {
  *  request that runs past the week counts in proportion: its hours are spread
  *  over the days of it the crew is scheduled (over every day of it, if none
  *  is). Any kind of approved time off counts; pending and denied do not. */
-export function ptoHoursInWeek(pto: PtoRow[], weekFirst: string, crew: Crew): number {
+export function ptoHoursInWeek(pto: PtoRow[], weekFirst: string, crew: Crew, holidays?: ReadonlyMap<string, string>): number {
   const weekLast = addDays(weekFirst, 6);
   let sum = 0;
   for (const r of pto) {
@@ -1114,11 +1118,30 @@ export function ptoHoursInWeek(pto: PtoRow[], weekFirst: string, crew: Crew): nu
     for (let d = r.starts_on; d <= r.ends_on && all < 400; d = addDays(d, 1)) {
       const inWeek = d >= weekFirst && d <= weekLast;
       all++; if (inWeek) allIn++;
-      if (worksOn(crew, d)) { worked++; if (inWeek) workedIn++; }
+      if (worksOn(crew, d) && !holidays?.has(d)) { worked++; if (inWeek) workedIn++; }   // a holiday is not charged to PTO
     }
     sum += worked > 0 ? (hours * workedIn) / worked : all > 0 ? (hours * allIn) / all : 0;
   }
   return r2(sum);
+}
+
+/** Hours in a full day for a crew: the Sun–Wed and Wed–Sat crews work 4 × 10,
+ *  everyone else 5 × 8. */
+export function dayLength(crew: Crew | undefined): number {
+  return crew === 'sunday' || crew === 'saturday' ? 10 : 8;
+}
+
+/** Paid holiday hours in a person's week: a full day for each company
+ *  holiday that falls on one of their scheduled days and has no hours logged.
+ *  Counts toward the 32 like approved PTO (manager 2026-12-03). */
+export function holidayHoursInWeek(byDay: number[], firstDay: string, o: { weekFirst: string; crew: Crew; holidays: ReadonlyMap<string, string> }): number {
+  const weekLast = addDays(o.weekFirst, 6);
+  let n = 0;
+  byDay.forEach((hours, i) => {
+    const day = addDays(firstDay, i);
+    if (day >= o.weekFirst && day <= weekLast && hours <= 0 && o.holidays.has(day) && worksOn(o.crew, day)) n++;
+  });
+  return n * dayLength(o.crew);
 }
 
 /** The week's hours with the double-booked ones taken out — what the Week
