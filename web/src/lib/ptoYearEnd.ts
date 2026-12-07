@@ -55,6 +55,12 @@ export function fmtDays(days: number): string {
   return `${days} day${days === 1 ? '' : 's'}`;
 }
 
+/** Hours for display: strips float noise from balance arithmetic
+ *  (4.9 − 3 = 1.9000000000000004 → 1.9); at most 2 decimals. */
+export function roundHours(hours: number): number {
+  return Math.round(hours * 100) / 100;
+}
+
 // ── CBA allotment rule (preload for a year's allotment)
 //
 // Service is measured on Jan 1 of the target year.

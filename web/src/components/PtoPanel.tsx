@@ -38,7 +38,7 @@ import { downloadPtoWorkbook } from '../lib/ptoExcelExport';
 import { PtoCalRecipientsEditor } from './PtoCalRecipientsEditor';
 import { PtoYearEndModal } from './PtoYearEndModal';
 import { PtoCbaPreloadModal, type CbaPreloadRow } from './PtoCbaPreloadModal';
-import { useCopyAllotments, usePtoDailyHoursMap, cbaAllotment, floaterDays, fmtDays } from '../hooks/usePtoYearEnd';
+import { useCopyAllotments, usePtoDailyHoursMap, cbaAllotment, floaterDays, fmtDays, roundHours } from '../hooks/usePtoYearEnd';
 
 // ───────────────────────────── helpers
 
@@ -635,7 +635,7 @@ function BalanceHint({ req, summaries }: { req: PtoRequest; summaries: PtoSummar
   const after = remaining - Number(req.hours);
   // Floating holiday is counted in days, not hours.
   const daily = dailyMapQ.data?.get(req.user_id) ?? 8;
-  const show = (h: number) => (req.type === 'holiday' ? fmtDays(floaterDays(h, daily)) : `${h}h`);
+  const show = (h: number) => (req.type === 'holiday' ? fmtDays(floaterDays(h, daily)) : `${roundHours(h)}h`);
   return (
     <p className="t-small mt-1" style={{ color: after < 0 ? 'var(--color-danger)' : undefined }}>
       <span className="t-muted">{ptoTypeLabel(req.type)} balance:</span>{' '}
@@ -2735,7 +2735,7 @@ function BalanceTile({
 }) {
   // Only show the "after submit" forecast when this tile matches the
   // selected type — otherwise it'd be misleading.
-  const afterSubmit = active ? Math.max(0, remaining - (pending || 0)) : null;
+  const afterSubmit = active ? roundHours(Math.max(0, remaining - (pending || 0))) : null;
   const wouldExceed = active && (pending || 0) > remaining;
 
   return (
@@ -2761,10 +2761,10 @@ function BalanceTile({
           lineHeight: 1.1,
         }}
       >
-        {remaining}h <span className="t-muted" style={{ fontSize: '0.7rem', fontWeight: 400 }}>left</span>
+        {roundHours(remaining)}h <span className="t-muted" style={{ fontSize: '0.7rem', fontWeight: 400 }}>left</span>
       </div>
       <div className="t-small t-muted" style={{ fontSize: '0.7rem' }}>
-        {used}h used · {alloted}h allotted
+        {roundHours(used)}h used · {roundHours(alloted)}h allotted
       </div>
       {afterSubmit !== null && pending > 0 && (
         <div
@@ -2778,7 +2778,7 @@ function BalanceTile({
         >
           {wouldExceed ? '⚠ ' : '→ '}
           after submit: <strong>{afterSubmit}h</strong>
-          {wouldExceed && <span> (over by {pending - remaining}h)</span>}
+          {wouldExceed && <span> (over by {roundHours(pending - remaining)}h)</span>}
         </div>
       )}
     </div>
