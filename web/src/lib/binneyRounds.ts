@@ -116,6 +116,24 @@ export function uniqueShortName(full: string, roster: string[]): string {
   return `${first} ${last.slice(0, 3)}.`;
 }
 
+// ── on-call (site_reference key 'oncall', 0172) ────────────────────────────
+
+/** One on-call week from the managers' "ON CALL thru …" sheet: two people,
+ *  changeover on Wednesday (start = the Wednesday it begins, end = the next). */
+export type BinneyOncallWeek = { start: string; end: string; names: string[] };
+export type BinneyOncall = { weeks: BinneyOncallWeek[] };
+
+/** The week on call on `iso` (start ≤ day < end) and the one after it. */
+export function oncallAround(oc: BinneyOncall | null | undefined, iso: string): {
+  current: BinneyOncallWeek | null; next: BinneyOncallWeek | null; upcoming: BinneyOncallWeek[];
+} {
+  const weeks = [...(oc?.weeks ?? [])].sort((a, b) => a.start.localeCompare(b.start));
+  const current = weeks.find((w) => w.start <= iso && iso < w.end) ?? null;
+  const upcoming = weeks.filter((w) => w.end > iso);
+  const next = upcoming.find((w) => w.start > iso) ?? null;
+  return { current, next, upcoming };
+}
+
 export function otherWeek(w: WeekLetter): WeekLetter {
   return w === 'A' ? 'B' : 'A';
 }
@@ -228,6 +246,16 @@ export function shortName(fullName: string | null | undefined): string {
   const parts = fullName.trim().split(/\s+/);
   if (parts.length <= 1) return fullName;
   return `${parts[0]} ${parts[parts.length - 1][0]}.`;
+}
+
+/** "First L.", or "First Las." when someone else on the roster would read
+ *  the same — Justin McCarthy / Justin McGaffigan are both "Justin M.". */
+export function shortNameIn(fullName: string | null | undefined, roster: string[]): string {
+  const base = shortName(fullName);
+  if (!fullName) return base;
+  if (!roster.some((n) => n !== fullName && shortName(n) === base)) return base;
+  const parts = fullName.trim().split(/\s+/);
+  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1].slice(0, 3)}.` : base;
 }
 
 export function fmtMd(d: Date): string {

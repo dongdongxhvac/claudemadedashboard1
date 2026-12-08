@@ -1,15 +1,18 @@
-// Binney St admin — tabbed shell (User Profiles + PTO vs UKG), mirroring the
-// UPark routes/admin/Admin.tsx pattern and gating: full access for admins,
-// view-only engineer list for leads.
+// Binney St admin — tabbed shell (User Profiles + On-call + PTO vs UKG),
+// mirroring the UPark routes/admin/Admin.tsx pattern and gating: full access
+// for admins, view-only engineer list for leads. The Shop TV card on top
+// (2026-12-08) switches the Binney wall screen, same as UPark's.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../lib/auth';
 import { useMe, manageScopeFor } from '../../hooks/useMe';
 import { BinneyUserProfilesTab } from './BinneyUserProfilesTab';
 import { UkgReconcileTab } from '../admin/UkgReconcileTab';
+import { ShopTvLayoutCard } from '../../components/ShopTvLayoutCard';
+import { BinneyOncallTab } from './BinneyOncallTab';
 import { SiteSwitcher } from './SiteSwitcher';
 
-type Tab = 'users' | 'ukg';
+type Tab = 'users' | 'oncall' | 'ukg';
 
 export default function BinneyAdmin() {
   const { session, signOut } = useAuth();
@@ -64,15 +67,32 @@ export default function BinneyAdmin() {
           </p>
         ) : (
           <div className="space-y-4">
+            {/* Which board the Binney wall screen shows — one row per
+                tv-role account homed at Binney St. */}
+            <ShopTvLayoutCard
+              site="binney"
+              emptyHint={
+                <>
+                  No wall-screen account for Binney St yet. Add a user with role <b>TV (kiosk)</b> under User Profiles,
+                  set its password, and sign the kiosk in with it — it opens{' '}
+                  <Link to="/binney/tv" className="t-accent hover:underline">/binney/tv</Link> on its own.
+                  {' '}<Link to="/binney/tv" className="t-accent hover:underline">Preview the board →</Link>
+                </>
+              }
+            />
             <div className="flex items-center gap-2 border-b" style={{ borderColor: 'var(--color-border)' }}>
               <TabButton active={tab === 'users'} onClick={() => setTab('users')}>
                 User Profiles {manageScope === 'none' && <span className="t-small" style={{ opacity: 0.7 }}>(view)</span>}
+              </TabButton>
+              <TabButton active={tab === 'oncall'} onClick={() => setTab('oncall')}>
+                On-call
               </TabButton>
               <TabButton active={tab === 'ukg'} onClick={() => setTab('ukg')}>
                 PTO vs UKG
               </TabButton>
             </div>
             {tab === 'users' && <BinneyUserProfilesTab manageScope={manageScope} />}
+            {tab === 'oncall' && <BinneyOncallTab canEdit={manageScope !== 'none'} />}
             {tab === 'ukg'   && <UkgReconcileTab site="binney" />}
           </div>
         )}

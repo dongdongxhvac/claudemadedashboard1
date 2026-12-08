@@ -12,9 +12,10 @@ import {
   useSetTvLayoutEnabled,
   useSetTvRotateMinutes,
   ROTATE_MINUTE_OPTIONS,
-  TV_LAYOUT_OPTIONS,
+  tvLayoutOptions,
   TV_LAYOUT_LABELS,
-  TV_ROTATION_ORDER,
+  TV_SITE_LAYOUTS,
+  type TvSite,
   type TvKiosk,
   type TvLayout,
   type TvLayoutSetting,
@@ -27,7 +28,9 @@ function KioskRow({ kiosk }: { kiosk: TvKiosk }) {
   const [err, setErr] = useState<string | null>(null);
   const busy = setLayout.isPending || setEnabled.isPending || setMinutes.isPending;
   const isOff = (l: TvLayoutSetting) => l !== 'rotate' && kiosk.off.includes(l);
-  const enabledCount = TV_ROTATION_ORDER.length - kiosk.off.length;
+  // The kiosk's own site decides which boards it can show.
+  const boards = TV_SITE_LAYOUTS[kiosk.site];
+  const enabledCount = boards.filter((l) => !kiosk.off.includes(l)).length;
   const choose = (layout: TvLayoutSetting) => {
     if (layout === kiosk.layout || isOff(layout)) return;
     setErr(null);
@@ -50,7 +53,7 @@ function KioskRow({ kiosk }: { kiosk: TvKiosk }) {
         <div className="t-small t-muted">{kiosk.email ?? '—'}</div>
       </div>
       <div className="flex rounded overflow-hidden" style={{ border: '1px solid var(--color-border)' }} role="radiogroup">
-        {TV_LAYOUT_OPTIONS.map((opt) => {
+        {tvLayoutOptions(kiosk.site).map((opt) => {
           const on = opt.value === kiosk.layout;
           const off = isOff(opt.value);
           return (
@@ -100,7 +103,7 @@ function KioskRow({ kiosk }: { kiosk: TvKiosk }) {
           on; the last board on can't be switched off. */}
       <div className="flex items-center gap-1 flex-wrap">
         <span className="t-small t-muted uppercase tracking-wider" style={{ fontSize: 10, marginRight: 4 }}>boards</span>
-        {TV_ROTATION_ORDER.map((l) => {
+        {boards.map((l) => {
           const enabled = !kiosk.off.includes(l);
           const last = enabled && enabledCount <= 1;
           return (
@@ -132,11 +135,25 @@ function KioskRow({ kiosk }: { kiosk: TvKiosk }) {
   );
 }
 
-export function ShopTvLayoutCard() {
+export function ShopTvLayoutCard({ site = 'upark', emptyHint }: {
+  /** Which site's wall screens to list (each admin page shows its own). */
+  site?: TvSite;
+  /** Shown instead of nothing when the site has no kiosk account yet. */
+  emptyHint?: React.ReactNode;
+}) {
   const kiosksQ = useTvKiosks();
-  const kiosks = kiosksQ.data ?? [];
+  const kiosks = (kiosksQ.data ?? []).filter((k) => k.site === site);
   if (kiosksQ.isLoading) return null;
-  if (kiosksQ.error || kiosks.length === 0) return null; // nothing to switch, or not allowed to see it
+  if (kiosksQ.error) return null; // not allowed to see it
+  if (kiosks.length === 0) {
+    if (!emptyHint) return null; // nothing to switch
+    return (
+      <section className="t-card">
+        <h2 className="t-section-title mb-1">Shop TV</h2>
+        <div className="t-small t-muted">{emptyHint}</div>
+      </section>
+    );
+  }
   return (
     <section className="t-card">
       <div className="flex items-baseline justify-between mb-1 gap-3">

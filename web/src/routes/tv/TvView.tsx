@@ -229,6 +229,21 @@ function useUparkTvPeople() {
   return { engineers, ptoRows, focusItems };
 }
 
+/** The kiosk-grade query client for a wall board (see kioskClient above).
+ *  Exported as a component so another site's board (Binney St) gets the
+ *  same self-healing fetches. */
+export function TvKioskProvider({ children }: { children: React.ReactNode }) {
+  return <QueryClientProvider client={kioskClient}>{children}</QueryClientProvider>;
+}
+
+/** Kiosk housekeeping for a wall board: hide the idle pointer and pick up
+ *  new deploys. Renders nothing. */
+export function TvKioskChrome() {
+  useKioskCursorHide();
+  useKioskAutoReload();
+  return null;
+}
+
 export default function TvView() {
   return (
     <QueryClientProvider client={kioskClient}>
@@ -348,7 +363,7 @@ function TvViewInner() {
  *  the flip, right after the title ("UPark Operation → Coverage in 2:32",
  *  user 2026-10-13). Ticks once a second only while rotating; renders
  *  nothing otherwise — the title already carries the board's name. */
-function TvLayoutBadge({ layout }: { layout: TvLayout }) {
+export function TvLayoutBadge({ layout }: { layout: TvLayout }) {
   const me = useMe().data;
   const prefs = (me?.preferences ?? {}) as Record<string, unknown>;
   const rotating = me?.role === 'tv' && prefs.tv_layout === 'rotate';
@@ -3518,7 +3533,7 @@ function Tv4Styles() {
   );
 }
 
-function TvStyles() {
+export function TvStyles() {
   return (
     <style>{`
       .tv-root {
@@ -4666,7 +4681,7 @@ function TvStyles() {
 }
 
 /** TV2-only rules, rendered after TvStyles so they win where they overlap. */
-function Tv2Styles() {
+export function Tv2Styles() {
   return (
     <style>{`
       /* TV2 — 3 × 3 (user 2026-10-13): three columns (30 / 42 / 28), each a

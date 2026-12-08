@@ -31,7 +31,8 @@ import AuditWeek from './routes/audit/Week';
 import { RequireAudit } from './routes/audit/AuditUi';
 import { useMe, type Me } from './hooks/useMe';
 import { useMySiteAccess, type SiteCode } from './hooks/useSiteScope';
-import { resolveTvLayout, parseTvLayoutsOff, parseRotateMinutes, enabledTvLayouts, useTvLayoutLive, useMinuteTick, TV_LAYOUT_PATHS, TV_ROTATION_ORDER } from './hooks/useTvLayout';
+import { resolveTvLayout, parseTvLayoutsOff, parseRotateMinutes, enabledTvLayouts, useTvLayoutLive, useMinuteTick, TV_LAYOUT_PATHS, type TvLayout, type TvSite } from './hooks/useTvLayout';
+import BinneyTvView from './routes/binney/BinneyTvView';
 import { useTvKeypad, useTvKeypadState } from './hooks/useTvKeypad';
 
 /** Reset scroll to the top on every route change. Without this, navigating
@@ -71,10 +72,12 @@ function Protected({ children }: { children: React.ReactNode }) {
  *  'tv' (operations), 'tv2' (coverage) or 'rotate' (alternate on 5-minute
  *  slots — see resolveTvLayout); an account without one gets the
  *  operations board. The Admin page's Shop TV card sets it (0138). */
-function tvLayoutPath(me: Me | null | undefined, now: Date = new Date()): string {
+function tvLayoutPath(me: Me | null | undefined, site: TvSite, now: Date = new Date()): string {
+  // The kiosk's home site picks the board set (2026-12-08): a Binney St
+  // screen only ever shows Binney boards, whatever its preferences say.
   const prefs = me?.preferences;
   return TV_LAYOUT_PATHS[resolveTvLayout(
-    prefs?.tv_layout, now, parseTvLayoutsOff(prefs?.tv_layouts_off), parseRotateMinutes(prefs?.tv_rotate_minutes),
+    prefs?.tv_layout, now, parseTvLayoutsOff(prefs?.tv_layouts_off), parseRotateMinutes(prefs?.tv_rotate_minutes), site,
   )];
 }
 
@@ -99,20 +102,23 @@ function TvLayoutGate({ path, children }: { path: string; children: React.ReactN
   // board for a while, HOLD pins the one on screen — a local override that
   // wins over the account's setting until it runs out (see useTvKeypad).
   const pad = useTvKeypadState();
-  const enabled = enabledTvLayouts(parseTvLayoutsOff(me.data?.preferences?.tv_layouts_off));
-  const current = TV_ROTATION_ORDER.find((l) => TV_LAYOUT_PATHS[l] === path) ?? null;
+  // The kiosk's home site decides which boards exist for it.
+  const access = useMySiteAccess();
+  const site: TvSite = access.homeSite;
+  const enabled = enabledTvLayouts(parseTvLayoutsOff(me.data?.preferences?.tv_layouts_off), site);
+  const current = (Object.keys(TV_LAYOUT_PATHS) as TvLayout[]).find((l) => TV_LAYOUT_PATHS[l] === path) ?? null;
   // The account's own board when its setting is a fixed one (null = rotating).
   const prefs = me.data?.preferences;
   const home = !isKiosk || prefs?.tv_layout === 'rotate'
     ? null
-    : resolveTvLayout(prefs?.tv_layout, now, parseTvLayoutsOff(prefs?.tv_layouts_off));
+    : resolveTvLayout(prefs?.tv_layout, now, parseTvLayoutsOff(prefs?.tv_layouts_off), undefined, site);
   useTvKeypad(isKiosk, current, enabled.join(','), home);
-  if (me.isLoading) return <div className="p-8 text-gray-500">Loading...</div>;
+  if (me.isLoading || (isKiosk && access.isLoading)) return <div className="p-8 text-gray-500">Loading...</div>;
   if (isKiosk) {
     // The store clears an override the moment it expires, so a non-null one
     // is in force; one for a board since switched off on the card is ignored.
     const forced = pad.override && enabled.includes(pad.override.layout) ? pad.override.layout : null;
-    const own = forced ? TV_LAYOUT_PATHS[forced] : tvLayoutPath(me.data, now);
+    const own = forced ? TV_LAYOUT_PATHS[forced] : tvLayoutPath(me.data, site, now);
     if (own !== path) return <Navigate to={own} replace />;
   }
   return (
@@ -158,7 +164,7 @@ function Home() {
   const access = useMySiteAccess();
   if (me.isLoading || access.isLoading) return <div className="p-8 text-gray-500">Loading...</div>;
   if (me.data?.role === 'engineer') return <Navigate to={`/${access.homeSite}/engineer`} replace />;
-  if (me.data?.role === 'tv')       return <Navigate to={tvLayoutPath(me.data)} replace />;
+  if (me.data?.role === 'tv')       return <Navigate to={tvLayoutPath(me.data, access.homeSite)} replace />;
   return <Navigate to={`/${access.homeSite}/manager`} replace />;
 }
 
@@ -197,9 +203,10 @@ function RequireCrossSite({ children }: { children: React.ReactNode }) {
  *  "engineer → /engineer/me, admin → /manager" rule holds however they arrive. */
 function RequireManagerArea({ children }: { children: React.ReactNode }) {
   const me = useMe();
-  if (me.isLoading) return <div className="p-8 text-gray-500">Loading...</div>;
+  const access = useMySiteAccess();
+  if (me.isLoading || access.isLoading) return <div className="p-8 text-gray-500">Loading...</div>;
   if (me.data?.role === 'engineer') return <Navigate to="/engineer/me" replace />;
-  if (me.data?.role === 'tv')       return <Navigate to={tvLayoutPath(me.data)} replace />;
+  if (me.data?.role === 'tv')       return <Navigate to={tvLayoutPath(me.data, access.homeSite)} replace />;
   return <>{children}</>;
 }
 
@@ -270,6 +277,8 @@ export default function App() {
         {/* Binney St — isolated route tree (first pass: PTO only). */}
         <Route path="/binney/manager" element={<Protected><RequireSite site="binney"><RequireManagerArea><BinneyManager /></RequireManagerArea></RequireSite></Protected>} />
         <Route path="/binney/admin"   element={<Protected><RequireSite site="binney"><BinneyAdmin /></RequireSite></Protected>} />
+        {/* Binney St wall screen — "Binney Performance & Status" (2026-12-08). */}
+        <Route path="/binney/tv" element={<Protected><RequireSite site="binney"><TvLayoutGate path="/binney/tv"><BinneyTvView /></TvLayoutGate></RequireSite></Protected>} />
         {/* Experimental escort schedule — deliberately unlinked from nav. */}
         <Route path="/binney/exp"     element={<Protected><RequireSite site="binney"><BinneyEscortExp /></RequireSite></Protected>} />
         <Route path="/binney/engineer" element={<Protected><RequireSite site="binney"><EngineerMe /></RequireSite></Protected>} />

@@ -4,7 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../../../lib/supabase';
 import { useBinneySiteId } from './useBinneySiteId';
-import type { Cluster, PmPlan, RoundsRotation, WeekendPlan, WeekendRounds, PlanItem } from '../../../lib/binneyRounds';
+import type { Cluster, PmPlan, RoundsRotation, WeekendPlan, WeekendRounds, PlanItem, BinneyOncall } from '../../../lib/binneyRounds';
 
 const SITE = 'binney';
 
@@ -93,7 +93,7 @@ export function useBinneyDedicated() {
 
 const KEY_REF = ['binney_site_reference'];
 
-export function useSiteReference<T>(key: 'rounds_rotation' | 'pm_plan') {
+export function useSiteReference<T>(key: 'rounds_rotation' | 'pm_plan' | 'oncall') {
   return useQuery({
     queryKey: [...KEY_REF, key],
     queryFn: async (): Promise<{ value: T; updated_at: string } | null> => {
@@ -113,7 +113,7 @@ export function useSiteReference<T>(key: 'rounds_rotation' | 'pm_plan') {
 export function useUpsertSiteReference() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (input: { key: 'rounds_rotation' | 'pm_plan'; value: RoundsRotation | PmPlan }) => {
+    mutationFn: async (input: { key: 'rounds_rotation' | 'pm_plan' | 'oncall'; value: RoundsRotation | PmPlan | BinneyOncall }) => {
       const { data, error } = await supabase
         .from('site_reference')
         .upsert({ site_code: SITE, key: input.key, value: input.value, updated_at: new Date().toISOString() }, { onConflict: 'site_code,key' })

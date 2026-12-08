@@ -18,8 +18,11 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 
-export type TvLayout = 'tv' | 'tv2' | 'tv3' | 'tv4';
+export type TvLayout = 'tv' | 'tv2' | 'tv3' | 'tv4' | 'btv';
 export type TvLayoutSetting = TvLayout | 'rotate';
+/** A kiosk belongs to one site (its engineer_profiles.home_site_id) and can
+ *  only show that site's boards (2026-12-08: Binney St got its own wall). */
+export type TvSite = 'upark' | 'binney';
 
 /** Default rotate interval; each kiosk may override it with
  *  preferences.tv_rotate_minutes (2..10, migration 0143). */
@@ -41,19 +44,34 @@ export const TV_LAYOUT_LABELS: Record<TvLayout, string> = {
   tv2: 'Performance & Status',
   tv3: 'Coverage',
   tv4: 'OT Heat Map',
+  btv: 'Performance & Status',
 };
 export const TV_LAYOUT_SHORT: Record<TvLayout, string> = {
   tv:  'TV0',
   tv2: 'Perf & Status',
   tv3: 'Coverage',
   tv4: 'OT Heat Map',
+  btv: 'Perf & Status',
 };
 
-/** The order rotate cycles through (disabled boards are skipped). */
+/** The order rotate cycles through (disabled boards are skipped) — UPark's
+ *  boards; kept under this name because every UPark call site uses it. */
 export const TV_ROTATION_ORDER: TvLayout[] = ['tv', 'tv2', 'tv3', 'tv4'];
 
+/** Each site's boards, in rotation order. The first is the site's default. */
+export const TV_SITE_LAYOUTS: Record<TvSite, TvLayout[]> = {
+  upark:  TV_ROTATION_ORDER,
+  binney: ['btv'],
+};
+const ALL_TV_LAYOUTS: TvLayout[] = [...TV_SITE_LAYOUTS.upark, ...TV_SITE_LAYOUTS.binney];
+
 export function isTvLayout(v: unknown): v is TvLayout {
-  return typeof v === 'string' && (TV_ROTATION_ORDER as string[]).includes(v);
+  return typeof v === 'string' && (ALL_TV_LAYOUTS as string[]).includes(v);
+}
+
+/** The site whose wall a board belongs to. */
+export function tvLayoutSite(l: TvLayout): TvSite {
+  return TV_SITE_LAYOUTS.binney.includes(l) ? 'binney' : 'upark';
 }
 
 export const TV_LAYOUT_OPTIONS: { value: TvLayoutSetting; label: string; hint: string }[] = [
@@ -63,19 +81,29 @@ export const TV_LAYOUT_OPTIONS: { value: TvLayoutSetting; label: string; hint: s
   { value: 'tv4',    label: `${TV_LAYOUT_SHORT.tv4} · 20/56/24`, hint: 'OT coverage heat map 20%, every overtime post incl. yesterday 56%, on-call + LOTO 24%' },
   { value: 'rotate', label: 'Rotate', hint: 'cycle the enabled boards on the clock, at the interval chosen beside it' },
 ];
+/** Binney St's choices on the Shop TV card (one board so far; Rotate is
+ *  there for when a second one exists). */
+export const BINNEY_TV_LAYOUT_OPTIONS: { value: TvLayoutSetting; label: string; hint: string }[] = [
+  { value: 'btv',    label: `${TV_LAYOUT_SHORT.btv} · 3 columns`, hint: 'workload + PMs closed/labor | heartbeats & Plantlog, LOTO | cluster rounds, PTO + on-call' },
+  { value: 'rotate', label: 'Rotate', hint: 'cycle the enabled boards on the clock, at the interval chosen beside it' },
+];
+export function tvLayoutOptions(site: TvSite) {
+  return site === 'binney' ? BINNEY_TV_LAYOUT_OPTIONS : TV_LAYOUT_OPTIONS;
+}
 
 /** preferences.tv_layouts_off → the boards this account may not show. */
 export function parseTvLayoutsOff(raw: unknown): TvLayout[] {
   if (!Array.isArray(raw)) return [];
-  return TV_ROTATION_ORDER.filter((l) => raw.includes(l));
+  return ALL_TV_LAYOUTS.filter((l) => raw.includes(l));
 }
 
 /** Boards the account may show, in rotation order. Never empty: with
- *  everything disabled the operations board still shows (a wall must
+ *  everything disabled the site's first board still shows (a wall must
  *  show something). */
-export function enabledTvLayouts(off: TvLayout[]): TvLayout[] {
-  const on = TV_ROTATION_ORDER.filter((l) => !off.includes(l));
-  return on.length > 0 ? on : ['tv'];
+export function enabledTvLayouts(off: TvLayout[], site: TvSite = 'upark'): TvLayout[] {
+  const all = TV_SITE_LAYOUTS[site];
+  const on = all.filter((l) => !off.includes(l));
+  return on.length > 0 ? on : [all[0]];
 }
 
 /** Milliseconds until the next rotate slot boundary. */
@@ -89,6 +117,7 @@ export const TV_LAYOUT_PATHS: Record<TvLayout, string> = {
   tv2: '/upark/tv2',
   tv3: '/upark/tv3',
   tv4: '/upark/tv4',
+  btv: '/binney/tv',
 };
 
 /** The board a setting means right now. 'rotate' cycles the enabled boards
@@ -100,13 +129,15 @@ export function resolveTvLayout(
   now: Date = new Date(),
   off: TvLayout[] = [],
   minutes: number = ROTATE_MINUTES,
+  site: TvSite = 'upark',
 ): TvLayout {
-  const enabled = enabledTvLayouts(off);
+  const enabled = enabledTvLayouts(off, site);
   if (setting === 'rotate') {
     const slot = Math.floor(now.getTime() / (minutes * 60_000));
     return enabled[slot % enabled.length];
   }
-  const fixed: TvLayout = isTvLayout(setting) ? setting : 'tv';
+  // A fixed choice from another site's set (or none) is the site's default.
+  const fixed: TvLayout = isTvLayout(setting) && tvLayoutSite(setting) === site ? setting : TV_SITE_LAYOUTS[site][0];
   return enabled.includes(fixed) ? fixed : enabled[0];
 }
 
@@ -115,7 +146,7 @@ export function resolveTvLayout(
  *  the board on screen rather than the clock, so it can never name the
  *  board already showing while two or more are on. */
 export function nextRotateLayout(current: TvLayout, off: TvLayout[] = []): TvLayout {
-  const enabled = enabledTvLayouts(off);
+  const enabled = enabledTvLayouts(off, tvLayoutSite(current));
   const idx = enabled.indexOf(current);
   return enabled[(idx + 1) % enabled.length];
 }
@@ -130,6 +161,8 @@ export type TvKiosk = {
   off: TvLayout[];
   /** Rotate interval in minutes, 2..10 (0143). */
   rotateMinutes: number;
+  /** The site the kiosk is homed at (NULL home site = UPark). */
+  site: TvSite;
 };
 
 const KIOSKS_KEY = ['tv_kiosks'];
@@ -139,20 +172,32 @@ export function useTvKiosks() {
   return useQuery({
     queryKey: KIOSKS_KEY,
     queryFn: async (): Promise<TvKiosk[]> => {
-      const { data, error } = await supabase
-        .from('users')
-        .select('id, full_name, email, active, preferences')
-        .eq('role', 'tv')
-        .order('full_name');
-      if (error) throw error;
-      return (data ?? []).map((r) => {
+      const [usersRes, sitesRes] = await Promise.all([
+        supabase
+          .from('users')
+          .select('id, full_name, email, active, preferences, engineer_profiles(home_site_id)')
+          .eq('role', 'tv')
+          .order('full_name'),
+        supabase.from('sites').select('id, code'),
+      ]);
+      if (usersRes.error) throw usersRes.error;
+      if (sitesRes.error) throw sitesRes.error;
+      const binneyId = (sitesRes.data ?? []).find((s) => s.code === 'binney')?.id ?? null;
+      type Ep = { home_site_id: string | null };
+      return (usersRes.data ?? []).map((r) => {
         const prefs = r.preferences as Record<string, unknown> | null;
+        const epRaw = (r as unknown as { engineer_profiles: Ep | Ep[] | null }).engineer_profiles;
+        const ep = Array.isArray(epRaw) ? epRaw[0] : epRaw;
+        const site: TvSite = binneyId !== null && ep?.home_site_id === binneyId ? 'binney' : 'upark';
         const raw = prefs?.tv_layout;
-        const layout: TvLayoutSetting = isTvLayout(raw) ? raw : raw === 'rotate' ? 'rotate' : 'tv';
+        const layout: TvLayoutSetting = raw === 'rotate'
+          ? 'rotate'
+          : isTvLayout(raw) && tvLayoutSite(raw) === site ? raw : TV_SITE_LAYOUTS[site][0];
         return {
           id: r.id, full_name: r.full_name, email: r.email, active: r.active, layout,
           off: parseTvLayoutsOff(prefs?.tv_layouts_off),
           rotateMinutes: parseRotateMinutes(prefs?.tv_rotate_minutes),
+          site,
         };
       });
     },

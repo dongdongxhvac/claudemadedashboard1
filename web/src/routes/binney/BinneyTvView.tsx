@@ -1,0 +1,729 @@
+// /binney/tv — Binney St wall screen, "Binney Performance & Status".
+//
+// UPark's wall format (dark board, vw type, kiosk-grade fetches — the styles
+// and kiosk plumbing come from routes/tv/TvView.tsx) with the layout Don
+// sketched 2026-12-08:
+//   ┌── Binney Performance & Status · On-call · Next · weather · clock ──┐
+//   ├───────────────┬───────────────┬────────────────────────────────────┤
+//   │ WORKLOAD      │ HEARTBEATS ·  │ CLUSTER ROUNDS                     │
+//   │  (UPark tile) │ PLANTLOG      │  this week's A/B grid, today lit   │
+//   ├───────────────┼───────────────┼────────────────────────────────────┤
+//   │ PMS CLOSED ·  │ LOTO          │ PTO (next 7 days) · ON-CALL        │
+//   │ LABOR         │               │                                    │
+//   └───────────────┴───────────────┴────────────────────────────────────┘
+// The sketch drew cluster rounds / PTO in the middle and heartbeats / LOTO on
+// the right with a swap arrow between the two columns — read as "swap them",
+// so they are swapped here; BTV_COLUMNS is the one line to flip it back.
+//
+// Data: Cove snapshots scoped to Binney (useBinneySnapshots), the rounds
+// rotation + on-call list (site_reference), weekend plans, Binney PTO.
+// Binney has no BMS heartbeat feed, no Plantlog poller and no equipment in
+// the KB yet, so those two tiles say so instead of showing an all-clear.
+import { Fragment, useMemo } from 'react';
+import { TvStyles, Tv2Styles, TvLayoutBadge, TvKioskProvider, TvKioskChrome } from '../tv/TvView';
+import { useMinuteTick } from '../../hooks/useTvLayout';
+import { useWeather, weatherDescription } from '../../hooks/useWeather';
+import { useActiveFocusItems } from '../../hooks/useFocusBoard';
+import { woDaysSinceUpdate, WO_STALE_DAYS } from '../../hooks/useCurrentSnapshots';
+import { isClosed, addDays, localISODate } from '../../lib/dashboard';
+import { BMR_HOLIDAYS } from '../../lib/bmrHolidays';
+import {
+  type Cluster, type Crew, type DayKey, type GroupCode, type RoundsRotation, type BinneyOncall, type BinneyOncallWeek,
+  DAY_KEYS, DAY_LABELS, weekLetterFor, sundayOf, dayKeyOf, splitNames, shortNameIn, traineesFor, uniqueShortName,
+  oncallAround, resolveName,
+} from '../../lib/binneyRounds';
+import { useBinneySiteId } from './hooks/useBinneySiteId';
+import { useBinneyClusterIndex, type ClusterIndex, type ClusterPerson } from './hooks/useBinneyClusterIndex';
+import { useBinneyPmRows, useBinneyWoRows, useBinneyLaborDaily, useBinneyPmCloses, useBinneySnapshotAges } from './hooks/useBinneySnapshots';
+import { useSiteReference, useWeekendPlans } from './hooks/useBinneyOps';
+import { usePtoRequests, isPartialDay, partialDayLabel, type PtoRequest } from './hooks/useBinneyPto';
+
+/** Column order, left to right (see the header comment). */
+const BTV_COLUMNS: ('work' | 'status' | 'rounds')[] = ['work', 'status', 'rounds'];
+const BTV_WIDTHS: Record<'work' | 'status' | 'rounds', string> = { work: '28fr', status: '24fr', rounds: '48fr' };
+
+const WORKLOAD_AHEAD_DAYS = 4;
+const CREW_WINDOW_DAYS = 8;
+const COVERAGE_DAYS = 7;
+const ONCALL_ROWS = 9;
+const HOLIDAY_ISOS = new Set(BMR_HOLIDAYS.map((h) => h.date));
+
+function formatAge(now: Date, ts: string | null | undefined): string {
+  if (!ts) return '—';
+  const ms = now.getTime() - new Date(ts).getTime();
+  if (ms < 0) return 'fresh';
+  const h = Math.floor(ms / 3_600_000);
+  if (h < 1) return 'fresh';
+  if (h < 24) return `${h}h old`;
+  return `${Math.floor(h / 24)}d old`;
+}
+
+/** Binney 4×10 crews: Sun–Wed, Wed–Sat; no crew = the Mon–Fri shift. */
+function crewWorksOn(crew: Crew | undefined, d: Date): boolean {
+  const dow = d.getDay();
+  if (crew === 'sunday') return dow <= 3;
+  if (crew === 'saturday') return dow >= 3;
+  return dow >= 1 && dow <= 5;
+}
+
+export default function BinneyTvView() {
+  return (
+    <TvKioskProvider>
+      <BinneyTvInner />
+    </TvKioskProvider>
+  );
+}
+
+function BinneyTvInner() {
+  const now = useMinuteTick();
+  const idx = useBinneyClusterIndex();
+  const pmQ = useBinneyPmRows();
+  const woQ = useBinneyWoRows();
+  const laborQ = useBinneyLaborDaily(CREW_WINDOW_DAYS + 2);
+  const closesQ = useBinneyPmCloses(CREW_WINDOW_DAYS + 2);
+  const agesQ = useBinneySnapshotAges();
+  const ptoQ = usePtoRequests();
+  const rotQ = useSiteReference<RoundsRotation>('rounds_rotation');
+  const ocQ = useSiteReference<BinneyOncall>('oncall');
+  const plansQ = useWeekendPlans();
+  const weatherQ = useWeather();
+  const focusQ = useActiveFocusItems();
+  const siteQ = useBinneySiteId();
+
+  const engineers = useMemo(
+    () => idx.people.filter((p) => p.role === 'engineer' && !p.is_manager),
+    [idx.people],
+  );
+  const pto = useMemo(() => ptoQ.data ?? [], [ptoQ.data]);
+  // Binney's announcements (and site-less ones) only.
+  const focusItems = useMemo(
+    () => (focusQ.data ?? []).filter((it) => it.site_id === null || (!!siteQ.data && it.site_id === siteQ.data)),
+    [focusQ.data, siteQ.data],
+  );
+  const oncall = ocQ.data?.value ?? null;
+  const rot = rotQ.data?.value ?? null;
+
+  const columns: Record<'work' | 'status' | 'rounds', React.ReactNode> = {
+    work: (
+      <div className="tv2-col" key="work">
+        <WorkloadTile pmRows={pmQ.data ?? []} woRows={woQ.data ?? []} people={idx.people} pmAge={formatAge(now, agesQ.data?.pm12)} now={now} />
+        <CrewTile closes={closesQ.data ?? []} labor={laborQ.data ?? []} pto={pto} engineers={engineers} laborAge={formatAge(now, agesQ.data?.labor)} now={now} />
+      </div>
+    ),
+    status: (
+      <div className="tv2-col" key="status">
+        <NotConnectedTile
+          title="Heartbeats · Plantlog"
+          accent="#dc2626"
+          lines={[
+            'No BMS heartbeat feed is connected for Binney St yet.',
+            'Plantlog round compliance is not being pulled for Binney St yet.',
+          ]}
+        />
+        <NotConnectedTile
+          title="LOTO · Equipment attention"
+          accent="#dc2626"
+          lines={['No Binney St equipment is in the building KB yet, so there are no locks or out-of-service units to show.']}
+        />
+      </div>
+    ),
+    rounds: (
+      <div className="tv2-col" key="rounds">
+        <ClusterRoundsTile rot={rot} idx={idx} plans={plansQ.data ?? []} now={now} loading={rotQ.isLoading} />
+        <PtoOncallTile engineers={engineers} pto={pto} oncall={oncall} idx={idx} now={now} />
+      </div>
+    ),
+  };
+
+  return (
+    <div className="tv-root">
+      <TvStyles />
+      <Tv2Styles />
+      <BinneyTvStyles />
+      <TvKioskChrome />
+      <BinneyHeader now={now} oncall={oncall} idx={idx} weather={weatherQ.data ?? null} focusItems={focusItems} />
+      <main className="tv2-grid btv-grid" style={{ gridTemplateColumns: BTV_COLUMNS.map((c) => BTV_WIDTHS[c]).join(' ') }}>
+        {BTV_COLUMNS.map((c) => columns[c])}
+      </main>
+    </div>
+  );
+}
+
+// ── Header ────────────────────────────────────────────────────────────────
+
+/** "Gary L. · Tommy M." — the sheet's first names resolved to the roster. */
+function oncallNames(week: BinneyOncallWeek | null, idx: ClusterIndex): string {
+  if (!week || week.names.length === 0) return '—';
+  const roster = idx.people.map((p) => p.full_name);
+  return week.names.map((n) => shortNameIn(idx.resolve(n)?.full_name ?? n, roster)).join(' · ');
+}
+
+function BinneyHeader({ now, oncall, idx, weather, focusItems }: {
+  now: Date;
+  oncall: BinneyOncall | null;
+  idx: ClusterIndex;
+  weather: ReturnType<typeof useWeather>['data'];
+  focusItems: NonNullable<ReturnType<typeof useActiveFocusItems>['data']>;
+}) {
+  const dateStr = now.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const timeStr = now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', hour12: true });
+  const { current, next } = oncallAround(oncall, localISODate(now));
+  const wx = weather ? weatherDescription(weather.weathercode, weather.is_day) : null;
+  const isHot = weather?.high != null && weather.high >= 90;
+  const announcements = focusItems.slice(0, 2);
+  const annColor: Record<string, string> = { info: '#0ea5e9', warn: '#f59e0b', urgent: '#dc2626', critical: '#7f1d1d' };
+  return (
+    <header className="tv-header">
+      <div className="tv-h-left">
+        <div className="tv-h-title">Binney Performance &amp; Status</div>
+        <TvLayoutBadge layout="btv" />
+        <div className="tv-h-oncall">
+          <div className="tv-h-oncall-block">
+            <span className="tv-h-oncall-label">On-call</span>
+            <span className="tv-h-oncall-name tv-h-oncall-current">{oncallNames(current, idx)}</span>
+          </div>
+          <div className="tv-h-oncall-block tv-h-oncall-next">
+            <span className="tv-h-oncall-label">Next</span>
+            <span className="tv-h-oncall-name">{oncallNames(next, idx)}</span>
+          </div>
+        </div>
+      </div>
+      <div className="tv-h-center">
+        {announcements.length > 0 && (
+          <ul className="tv-h-announcements">
+            {announcements.map((a) => (
+              <li key={a.id}>
+                <span className="tv-h-ann-dot" style={{ background: annColor[a.level] ?? '#94a3b8' }} />
+                {a.title && <strong>{a.title}: </strong>}
+                <span className="tv-h-ann-body">{a.body}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="tv-h-right-cluster">
+        {weather && wx && (
+          <div className={`tv-h-weather ${isHot ? 'tv-h-weather-hot' : ''}`}>
+            <span className="tv-h-wx-icon">{isHot ? '🔥' : wx.icon}</span>
+            <span className="tv-h-wx-range">
+              {weather.high != null && (
+                <>
+                  <span className={`tv-h-wx-high ${isHot ? 'tv-h-wx-hot' : ''}`}>{Math.round(weather.high)}°</span>
+                  <span className="tv-h-wx-slash">/</span>
+                </>
+              )}
+              <span className="tv-h-wx-now">{Math.round(weather.temperature)}°</span>
+              {weather.low != null && (
+                <>
+                  <span className="tv-h-wx-slash">/</span>
+                  <span className="tv-h-wx-low">{Math.round(weather.low)}°</span>
+                </>
+              )}
+            </span>
+            <span className="tv-h-wx-label">{wx.label}</span>
+          </div>
+        )}
+        <div className="tv-h-datetime">{dateStr}, {timeStr}</div>
+      </div>
+    </header>
+  );
+}
+
+// ── Workload (UPark's tile, Binney data) ──────────────────────────────────
+
+function WorkloadTile({ pmRows, woRows, people, pmAge, now }: {
+  pmRows: NonNullable<ReturnType<typeof useBinneyPmRows>['data']>;
+  woRows: NonNullable<ReturnType<typeof useBinneyWoRows>['data']>;
+  people: ClusterPerson[];
+  pmAge: string;
+  now: Date;
+}) {
+  const data = useMemo(() => {
+    const displayByCmms = new Map<string, string>();
+    for (const e of people) {
+      if (e.cmms_assignee_name) displayByCmms.set(e.cmms_assignee_name, e.full_name);
+      displayByCmms.set(e.full_name, e.full_name);
+    }
+    const todayD = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const todayStr = localISODate(todayD);
+    const aheadStr = localISODate(addDays(todayD, WORKLOAD_AHEAD_DAYS));
+    const byTech = new Map<string, { count: number; overdue: number }>();
+    let overdue = 0, today = 0, ahead = 0;
+    for (const r of pmRows) {
+      if (isClosed(r.status) || !r.due_date || r.due_date > aheadStr) continue;
+      const raw = (r.assigned_to_name ?? '').trim() || 'Unassigned';
+      const name = displayByCmms.get(raw) ?? raw;
+      const acc = byTech.get(name) ?? { count: 0, overdue: 0 };
+      acc.count++;
+      if (r.due_date < todayStr) { overdue++; acc.overdue++; }
+      else if (r.due_date === todayStr) today++;
+      else ahead++;
+      byTech.set(name, acc);
+    }
+    const cards = Array.from(byTech.entries())
+      .map(([name, a]) => ({ name, ...a }))
+      .sort((a, b) => b.count - a.count || b.overdue - a.overdue || a.name.localeCompare(b.name));
+    return { cards, overdue, today, ahead, total: overdue + today + ahead };
+  }, [pmRows, people, now]);
+
+  const roster = people.map((p) => p.full_name);
+  const staleWos = useMemo(() => woRows
+    .filter((w) => w.is_open !== false && !isClosed(w.status))
+    .map((w) => ({ id: w.wo_id ?? '—', days: woDaysSinceUpdate(w, now) }))
+    .filter((w): w is { id: string; days: number } => w.days !== null && w.days >= WO_STALE_DAYS)
+    .sort((a, b) => b.days - a.days), [woRows, now]);
+
+  return (
+    <section className="tv-panel btv-work" style={{ borderTopColor: '#f59e0b' }}>
+      <div className="tv-panel-titlerow">
+        <h2 className="tv-panel-title">Workload</h2>
+        <div className="tv-panel-meta">PM <b>{pmAge}</b></div>
+      </div>
+      <div className="tv-panel-body tv-wp-body">
+        <div className="tv-wp-workload">
+          <div className="tv-workload-top">
+            <div className="tv-workload-section-label">
+              Due in {WORKLOAD_AHEAD_DAYS}d + today + overdue · <strong style={{ color: '#f8fafc' }}>{data.total}</strong>
+            </div>
+            <div className="tv-workload-section-label" style={{ color: '#94a3b8', letterSpacing: '0.08em' }}>
+              <span style={data.overdue > 0 ? { color: '#fca5a5', fontWeight: 700 } : undefined}>{data.overdue} overdue</span>
+              {' '}· {data.today} today · {data.ahead} next {WORKLOAD_AHEAD_DAYS}d
+            </div>
+            {data.cards.length === 0 ? (
+              <p className="tv-muted" style={{ fontSize: '1.0vw' }}>Nothing on the board.</p>
+            ) : (
+              <ul className="tv-today-list">
+                {data.cards.map((c) => (
+                  <li key={c.name}>
+                    <span className="tv-today-count">{c.count}</span>
+                    <span className="tv-today-name">{shortNameIn(c.name, roster)}</span>
+                    {c.overdue > 0 && <span className="tv-today-over">{c.overdue} late</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+        {staleWos.length > 0 && (
+          <div className="tv-wo-stale-strip" title="Open WOs with no Cove update in 7+ days">
+            <span className="tv-wo-stale-count">WO {WO_STALE_DAYS}d+ no update: {staleWos.length}</span>
+            <span className="tv-wo-stale-list">{staleWos.map((w) => `${w.id} ${w.days}d`).join(' · ')}</span>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+// ── PMs closed · labor ────────────────────────────────────────────────────
+
+type CrewRow = { name: string; pms: number; hours: number; days: number; fullDays: number };
+
+function CrewTile({ closes, labor, pto, engineers, laborAge, now }: {
+  closes: NonNullable<ReturnType<typeof useBinneyPmCloses>['data']>;
+  labor: NonNullable<ReturnType<typeof useBinneyLaborDaily>['data']>;
+  pto: PtoRequest[];
+  engineers: ClusterPerson[];
+  laborAge: string;
+  now: Date;
+}) {
+  const rows = useMemo((): CrewRow[] => {
+    const winEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const winStart = addDays(winEnd, -CREW_WINDOW_DAYS);
+    // Days are counted through yesterday (today's labor is half-written).
+    const cap = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const byKey = new Map<string, ClusterPerson>();
+    for (const e of engineers) {
+      byKey.set(e.full_name, e);
+      if (e.cmms_assignee_name) byKey.set(e.cmms_assignee_name, e);
+    }
+    // Approved full-day PTO dates per person.
+    const off = new Map<string, Set<string>>();
+    for (const r of pto) {
+      if (r.status !== 'approved' || isPartialDay(r)) continue;
+      const set = off.get(r.user_id) ?? new Set<string>();
+      for (const d = new Date(r.starts_on + 'T00:00:00'); localISODate(d) <= r.ends_on; d.setDate(d.getDate() + 1)) set.add(localISODate(d));
+      off.set(r.user_id, set);
+    }
+    // Every active engineer gets a row, hours or not — a blank week is the point.
+    const acc = new Map<string, { eng: ClusterPerson; pms: number; hours: number }>();
+    for (const e of engineers) acc.set(e.user_id, { eng: e, pms: 0, hours: 0 });
+    for (const c of closes) {
+      const e = byKey.get((c.assigned_to_name ?? '').trim());
+      const d = new Date(c.completed_on);
+      if (e && d >= winStart && d < winEnd) acc.get(e.user_id)!.pms++;
+    }
+    for (const l of labor) {
+      const e = byKey.get((l.assigned_to_name ?? '').trim());
+      const d = new Date(l.day_et + 'T00:00:00');
+      if (e && d >= winStart && d < winEnd) acc.get(e.user_id)!.hours += l.hours_that_day ?? 0;
+    }
+    return Array.from(acc.values()).map(({ eng, pms, hours }) => {
+      let fullDays = 0, days = 0;
+      const mine = off.get(eng.user_id);
+      for (const d = new Date(winStart); d < cap; d.setDate(d.getDate() + 1)) {
+        if (!crewWorksOn(eng.crew, d)) continue;
+        const iso = localISODate(d);
+        if (HOLIDAY_ISOS.has(iso)) continue;
+        fullDays++;
+        if (!mine?.has(iso)) days++;
+      }
+      return { name: eng.full_name, pms, hours, days, fullDays };
+    }).sort((a, b) => a.hours - b.hours || a.pms - b.pms || a.name.localeCompare(b.name));
+  }, [closes, labor, pto, engineers, now]);
+
+  const half = Math.ceil(rows.length / 2);
+  const cols = [rows.slice(0, half), rows.slice(half)];
+  const roster = engineers.map((e) => e.full_name);
+  return (
+    <section className="tv-panel tv2-crew-panel btv-crew" style={{ borderTopColor: '#f59e0b' }}>
+      <div className="tv-panel-titlerow">
+        <h2 className="tv-panel-title">PMs closed · labor</h2>
+        <div className="tv-panel-meta">last {CREW_WINDOW_DAYS} days · labor <b>{laborAge}</b></div>
+      </div>
+      <div className="tv-panel-body tv-wp-body">
+        <div className="tv-wp-crew">
+          <div className="tv-crew-legend">hrs/days · days = crew schedule through yesterday · holidays + PTO excluded</div>
+          {rows.length === 0 ? (
+            <p className="tv-muted" style={{ fontSize: '1.0vw' }}>No data.</p>
+          ) : (
+            <div className="tv-crew-2col">
+              {cols.map((col, i) => (
+                <div className="tv-crew-col" key={i}>
+                  <span />
+                  <span className="tv-crew-colhead">Hrs/d</span>
+                  <span className="tv-crew-colhead">PMs</span>
+                  <div className="tv-crew-sep" aria-hidden="true" />
+                  {col.map((c) => (
+                    <Fragment key={c.name}>
+                      <span className="tv-crew-name">{shortNameIn(c.name, roster)}</span>
+                      <span className="tv-crew-num">
+                        {Math.round(c.hours)}
+                        <span className={`tv-crew-days ${c.days >= c.fullDays ? 'full' : 'short'}`}>/{c.days}</span>
+                      </span>
+                      <span className="tv-crew-num">{c.pms}</span>
+                    </Fragment>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ── Tiles with no Binney feed yet ─────────────────────────────────────────
+
+function NotConnectedTile({ title, accent, lines }: { title: string; accent: string; lines: string[] }) {
+  return (
+    <section className="tv-panel" style={{ borderTopColor: accent }}>
+      <div className="tv-panel-titlerow">
+        <h2 className="tv-panel-title">{title}</h2>
+        <div className="tv-panel-meta">not connected</div>
+      </div>
+      <div className="tv-panel-body btv-empty">
+        {lines.map((l) => <p key={l}>{l}</p>)}
+      </div>
+    </section>
+  );
+}
+
+// ── Cluster rounds ────────────────────────────────────────────────────────
+
+const CLUSTERS: Cluster[] = ['east', 'west'];
+
+function ClusterRoundsTile({ rot, idx, plans, now, loading }: {
+  rot: RoundsRotation | null;
+  idx: ClusterIndex;
+  plans: NonNullable<ReturnType<typeof useWeekendPlans>['data']>;
+  now: Date;
+  loading: boolean;
+}) {
+  const engineerNames = useMemo(() => idx.people.filter((p) => p.role === 'engineer').map((p) => p.full_name), [idx.people]);
+  if (!rot) {
+    return (
+      <section className="tv-panel tv2-fit" style={{ borderTopColor: '#38bdf8' }}>
+        <div className="tv-panel-titlerow"><h2 className="tv-panel-title">Cluster rounds</h2></div>
+        <div className="tv-panel-body btv-empty"><p>{loading ? 'Loading…' : 'No rounds rotation saved yet.'}</p></div>
+      </section>
+    );
+  }
+  const week = weekLetterFor(now, rot);
+  const sun = sundayOf(now);
+  const todayKey = dayKeyOf(now);
+  const groups = CLUSTERS.flatMap((c) => rot.groups.filter((g) => g.cluster === c));
+  const trainees = traineesFor(rot, week);
+  const label = (token: string, crew?: Crew) => {
+    const p = idx.resolve(token, crew);
+    return p ? uniqueShortName(p.full_name, engineerNames) : token;
+  };
+  // Weekend rows come from the managers' weekend plan when one is saved for
+  // that day: this week's Sunday belongs to the plan that started the
+  // Saturday before; this week's Saturday starts its own plan.
+  const planBySat = new Map(plans.map((p) => [p.weekend_start, p]));
+  const sunPlan = planBySat.get(localISODate(addDays(sun, -1)));
+  const satPlan = planBySat.get(localISODate(addDays(sun, 6)));
+  const weekendCell = (d: DayKey, g: GroupCode): string | null => {
+    const raw = d === 'sun' ? sunPlan?.rounds?.sunday?.[g] : d === 'sat' ? satPlan?.rounds?.saturday?.[g] : null;
+    return raw && raw.trim() ? raw : null;
+  };
+
+  const cell = (d: DayKey, g: GroupCode) => {
+    if (d === 'sun' || d === 'sat') {
+      const raw = weekendCell(d, g);
+      if (!raw) return <span className="btv-rr-floater">Floater</span>;
+      return <span>{splitNames(raw).map((t) => label(t, d === 'sun' ? 'sunday' : 'saturday')).join(' / ')}</span>;
+    }
+    const raw = rot.weeks?.[week]?.[d]?.[g] ?? '';
+    const toks = splitNames(raw);
+    if (toks.length === 0) return <span className="btv-rr-floater">—</span>;
+    if (d === 'wed' && toks.length > 1) {
+      const ruleCrew = rot.wednesday_rule[week];
+      // Both crews are in on Wednesday: the one that walks the round this
+      // week on top (underlined), the other crew's engineer small below.
+      const marked = toks.map((t) => ({ t, walks: idx.resolve(t)?.crew === ruleCrew }));
+      const ordered = [...marked.filter((m) => m.walks), ...marked.filter((m) => !m.walks)];
+      return (
+        <span className="btv-rr-wed">
+          {ordered.map((m, i) => (
+            <span key={i} className={m.walks ? 'btv-rr-walks' : 'btv-rr-other'}>{label(m.t)}</span>
+          ))}
+        </span>
+      );
+    }
+    return <span>{toks.map((t) => label(t)).join(' / ')}</span>;
+  };
+
+  return (
+    <section className="tv-panel tv2-fit" style={{ borderTopColor: '#38bdf8' }}>
+      <div className="tv-panel-titlerow">
+        <h2 className="tv-panel-title">Cluster rounds</h2>
+        <div className="tv-panel-meta">
+          <span className="btv-week">Week {week}</span>
+          <span style={{ margin: '0 0.4vw', color: '#475569' }}>·</span>
+          Wed round: <b>{rot.wednesday_rule[week] === 'saturday' ? 'Wed–Sat' : 'Sun–Wed'} crew</b>
+        </div>
+      </div>
+      <div className="tv-panel-body">
+        <table className="btv-rr">
+          <thead>
+            <tr>
+              <th />
+              {groups.map((g) => <th key={g.code} className={`btv-rr-${g.cluster}`}>{g.code.replace(/BMS$/, ' BMS')}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {DAY_KEYS.map((d) => (
+              <tr key={d} className={d === todayKey ? 'btv-rr-today' : undefined}>
+                <th>{DAY_LABELS[d].slice(0, 3)}{d === todayKey ? ' ◀' : ''}</th>
+                {groups.map((g) => <td key={g.code}>{cell(d, g.code)}</td>)}
+              </tr>
+            ))}
+            {Object.keys(trainees).length > 0 && (
+              <tr className="btv-rr-shadow">
+                <th>shadow</th>
+                {groups.map((g) => <td key={g.code}>{trainees[g.code] ? label(trainees[g.code]!) : ''}</td>)}
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+// ── PTO · on-call ─────────────────────────────────────────────────────────
+
+function PtoOncallTile({ engineers, pto, oncall, idx, now }: {
+  engineers: ClusterPerson[];
+  pto: PtoRequest[];
+  oncall: BinneyOncall | null;
+  idx: ClusterIndex;
+  now: Date;
+}) {
+  const roster = idx.people.map((p) => p.full_name);
+  // Next 7 days, every day (the two 4×10 crews cover the whole week). "In"
+  // is counted against the people SCHEDULED that day, not the whole roster.
+  const days = useMemo(() => {
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    return Array.from({ length: COVERAGE_DAYS }, (_, i) => {
+      const d = addDays(today, i);
+      const iso = localISODate(d);
+      const scheduled = engineers.filter((e) => crewWorksOn(e.crew, d));
+      const ids = new Set(scheduled.map((e) => e.user_id));
+      const outRows = pto.filter((r) => r.status === 'approved' && r.starts_on <= iso && r.ends_on >= iso && ids.has(r.user_id));
+      const partial = outRows.filter(isPartialDay).length;
+      const full = outRows.length - partial;
+      return {
+        iso,
+        label: i === 0 ? 'today' : i === 1 ? 'tmrw' : d.toLocaleDateString(undefined, { weekday: 'short' }).toLowerCase(),
+        monthDay: d.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' }),
+        holiday: HOLIDAY_ISOS.has(iso),
+        outRows, partial, full,
+        total: scheduled.length,
+        inCount: Math.max(0, scheduled.length - full),
+      };
+    });
+  }, [engineers, pto, now]);
+
+  const todayIso = localISODate(now);
+  const { current, upcoming } = oncallAround(oncall, todayIso);
+  const rows = upcoming.slice(0, ONCALL_ROWS);
+  const md = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' });
+  const person = (n: string) => resolveName(n, idx.people) ?? null;
+
+  return (
+    <section className="tv-panel" style={{ borderTopColor: '#fbbf24' }}>
+      <div className="tv-panel-titlerow">
+        <h2 className="tv-panel-title">PTO · on-call</h2>
+        <div className="tv-panel-meta">
+          <span style={{ color: '#f8fafc', fontWeight: 700 }}>{days[0]?.inCount ?? 0}</span>
+          <span style={{ color: '#475569' }}>/{days[0]?.total ?? 0}</span> in today
+        </div>
+      </div>
+      <div className="tv-panel-body btv-po">
+        <div className="btv-po-col">
+          <div className="tv-workload-section-label">Coverage · next {COVERAGE_DAYS} days</div>
+          <div className="tv-cov-days">
+            {days.map((d) => (
+              <div key={d.iso} className="tv-cov-day">
+                <div className="tv-cov-day-head">
+                  <span className="tv-cov-day-label">{d.label}</span>
+                  <span className="tv-cov-day-date">{d.monthDay}</span>
+                  {d.holiday && <span className="btv-hol">holiday</span>}
+                  <span className="tv-cov-day-count">
+                    <span style={{ color: '#f8fafc', fontWeight: 700 }}>{d.inCount}</span>
+                    <span style={{ color: '#475569' }}>/{d.total}</span>
+                    <span className="tv-cov-day-in"> in</span>
+                    {d.full > 0 && (
+                      <>
+                        <span style={{ color: '#475569', margin: '0 0.25vw' }}>·</span>
+                        <span style={{ color: '#fca5a5', fontWeight: 700 }}>{d.full}</span>
+                        <span className="tv-cov-day-out"> out</span>
+                      </>
+                    )}
+                    {d.partial > 0 && (
+                      <>
+                        <span style={{ color: '#475569', margin: '0 0.25vw' }}>·</span>
+                        <span style={{ color: '#fbbf24', fontWeight: 700 }}>{d.partial}</span>
+                        <span className="tv-cov-day-out"> partial</span>
+                      </>
+                    )}
+                  </span>
+                </div>
+                {d.outRows.length > 0 && (
+                  <div className="tv-cov-day-chips">
+                    {d.outRows.map((r) => {
+                      const partial = isPartialDay(r);
+                      const lbl = partialDayLabel(r);
+                      const typeText = r.type === 'sick' ? 'sick' : r.type === 'vacation' ? 'vac' : r.type;
+                      return (
+                        <span key={r.id} className={`tv-pto-out-chip tv-pto-out-${r.type}${partial ? ' tv-pto-out-partial' : ''}`}>
+                          {shortNameIn(r.user_full_name, roster)}
+                          <span className="tv-pto-out-type">{typeText}{lbl ? ` ${lbl}` : ''}</span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="btv-po-col btv-oc">
+          <div className="tv-workload-section-label">On-call · changes Wednesday</div>
+          {rows.length === 0 ? (
+            <p className="btv-oc-none">No on-call weeks on the list.</p>
+          ) : (
+            <ul className="btv-oc-list">
+              {rows.map((w) => (
+                <li key={w.start} className={w === current ? 'btv-oc-now' : undefined}>
+                  <span className="btv-oc-dates">{md(w.start)}–{md(w.end)}</span>
+                  <span className="btv-oc-names">
+                    {w.names.map((n, i) => {
+                      const p = person(n);
+                      return (
+                        <Fragment key={i}>
+                          {i > 0 && <span className="btv-oc-dot">·</span>}
+                          <span className={p?.cluster_role === 'floater' ? 'btv-oc-floater' : undefined}>
+                            {shortNameIn(p?.full_name ?? n, roster)}
+                          </span>
+                        </Fragment>
+                      );
+                    })}
+                  </span>
+                  {w === current && <span className="btv-oc-tag">now</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="btv-oc-key"><span className="btv-oc-floater">yellow</span> = floater</div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ── Styles (Binney-only; TvStyles + Tv2Styles carry the rest) ─────────────
+
+function BinneyTvStyles() {
+  return (
+    <style>{`
+      .btv-grid { gap: 0.6vw; }
+      /* Crew table lists every engineer (23): tighter rows than UPark's top-10. */
+      .btv-crew .tv-crew-name, .btv-crew .tv-crew-num { font-size: 0.9vw; line-height: 1.32; }
+      .btv-crew .tv-crew-2col { margin-top: 0.3vw; column-gap: 1.2vw; }
+      .btv-crew .tv-crew-col { align-content: start; }
+
+      /* Workload: up to 24 names — a 3-column grid of chips, the stale-WO strip pinned under it. */
+      .btv-work .tv-wp-workload { flex: 1 1 auto; overflow: hidden; }
+      .btv-work .tv-wo-stale-strip { flex: 0 0 auto; }
+      .btv-work .tv-today-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.28vw; margin-top: 0.2vw; }
+      .btv-work .tv-today-list li { display: flex; font-size: 0.8vw; padding: 0.08vw 0.4vw; overflow: hidden; }
+      .btv-work .tv-today-name { overflow: hidden; text-overflow: ellipsis; }
+      .btv-work .tv-today-over { margin-left: auto; font-size: 0.64vw; }
+
+      .btv-empty { display: flex; flex-direction: column; justify-content: center; gap: 0.5vw; }
+      .btv-empty p { margin: 0; color: #64748b; font-size: 0.9vw; line-height: 1.4; font-style: italic; }
+
+      .btv-week { color: #f8fafc; font-weight: 800; font-size: 1.15vw; letter-spacing: 0.04em; }
+      .btv-rr { width: 100%; border-collapse: collapse; table-layout: fixed; }
+      .btv-rr th, .btv-rr td { padding: 0.22vw 0.5vw; text-align: left; font-size: 1.0vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .btv-rr thead th { font-size: 0.95vw; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 800; }
+      .btv-rr thead th:first-child, .btv-rr tbody th { width: 5.2vw; }
+      .btv-rr-east { color: #93c5fd; background: rgba(59, 130, 246, 0.14); }
+      .btv-rr-west { color: #fcd34d; background: rgba(245, 158, 11, 0.12); }
+      .btv-rr tbody th { color: #94a3b8; font-weight: 600; font-size: 0.9vw; }
+      .btv-rr tbody tr { border-top: 1px solid #1e293b; }
+      .btv-rr tbody td { color: #e2e8f0; }
+      .btv-rr-floater { color: #475569; font-style: italic; }
+      .btv-rr-wed { display: flex; flex-direction: column; line-height: 1.15; }
+      .btv-rr-wed .btv-rr-other { font-size: 0.78vw; font-weight: 500; }
+      .btv-rr-walks { color: #f8fafc; font-weight: 800; text-decoration: underline; text-decoration-color: #38bdf8; text-underline-offset: 0.18vw; }
+      .btv-rr-other { color: #94a3b8; }
+      .btv-rr-today { background: rgba(56, 189, 248, 0.16); }
+      .btv-rr-today th { color: #7dd3fc; font-weight: 800; }
+      .btv-rr-today td { color: #f8fafc; font-weight: 700; font-size: 1.12vw; }
+      .btv-rr-shadow th { font-style: italic; color: #64748b; }
+      .btv-rr-shadow td { color: #6ee7b7; font-size: 0.9vw; }
+
+      .btv-po { display: grid; grid-template-columns: 1.15fr 1fr; gap: 1vw; min-height: 0; }
+      .btv-po-col { display: flex; flex-direction: column; gap: 0.3vw; min-height: 0; overflow: hidden; }
+      .btv-hol { font-size: 0.6vw; text-transform: uppercase; letter-spacing: 0.1em; color: #6ee7b7; }
+      .btv-oc { border-left: 1px solid #1e293b; padding-left: 1vw; }
+      .btv-oc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.12vw; }
+      .btv-oc-list li { display: flex; align-items: baseline; gap: 0.7vw; font-size: 0.98vw; padding: 0.14vw 0.4vw; border-radius: 3px; }
+      .btv-oc-dates { color: #94a3b8; font-variant-numeric: tabular-nums; font-size: 0.85vw; flex: 0 0 6.2vw; }
+      .btv-oc-names { color: #e2e8f0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .btv-oc-dot { color: #475569; margin: 0 0.35vw; }
+      .btv-oc-floater { color: #fde047; }
+      .btv-oc-now { background: rgba(252, 165, 165, 0.14); outline: 1px solid rgba(252, 165, 165, 0.45); }
+      .btv-oc-now .btv-oc-names { color: #fecaca; font-weight: 800; }
+      .btv-oc-tag { margin-left: auto; font-size: 0.62vw; text-transform: uppercase; letter-spacing: 0.12em; color: #fca5a5; font-weight: 700; }
+      .btv-oc-none { margin: 0; color: #64748b; font-size: 0.9vw; font-style: italic; }
+      .btv-oc-key { margin-top: auto; font-size: 0.68vw; color: #64748b; }
+    `}</style>
+  );
+}

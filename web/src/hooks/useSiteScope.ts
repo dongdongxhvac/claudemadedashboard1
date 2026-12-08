@@ -62,6 +62,12 @@ export function useMySiteAccess(): {
       };
     },
     staleTime: 60_000,
+    // A failed lookup reads as home site 'upark'. For a wall screen that is
+    // the wrong site's board until someone reloads it, so keep asking.
+    retry: 4,
+    retryDelay: (attempt: number) => Math.min(10_000, 1000 * 2 ** attempt),
+    refetchOnReconnect: true,
+    refetchInterval: (query: { state: { status: string } }) => (query.state.status === 'error' ? 20_000 : false),
   });
   const role = q.data?.role;
   return {
