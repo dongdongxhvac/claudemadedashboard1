@@ -382,7 +382,14 @@ function CrewTile({ closes, labor, pto, engineers, laborAge, now }: {
         if (!mine?.has(iso)) days++;
       }
       return { name: eng.full_name, pms, hours, days, fullDays };
-    }).sort((a, b) => a.hours - b.hours || a.pms - b.pms || a.name.localeCompare(b.name));
+    // Hours per workday, least first (user 2026-12-08); anyone with no
+    // workdays in the window (off the whole stretch) goes to the bottom.
+    }).sort((a, b) => {
+      if ((a.days === 0) !== (b.days === 0)) return a.days === 0 ? 1 : -1;
+      const ra = a.days ? a.hours / a.days : a.hours;
+      const rb = b.days ? b.hours / b.days : b.hours;
+      return ra - rb || a.pms - b.pms || a.name.localeCompare(b.name);
+    });
   }, [closes, labor, pto, engineers, now]);
 
   const half = Math.ceil(rows.length / 2);
