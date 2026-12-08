@@ -178,14 +178,27 @@ function BinneyHeader({ now, oncall, idx, weather, focusItems }: {
         <div className="tv-h-title">Binney Performance &amp; Status</div>
         <TvLayoutBadge layout="btv" />
         <div className="tv-h-oncall">
-          <div className="tv-h-oncall-block">
-            <span className="tv-h-oncall-label">On-call</span>
-            <span className="tv-h-oncall-name tv-h-oncall-current">{oncallNames(current, idx)}</span>
-          </div>
-          <div className="tv-h-oncall-block tv-h-oncall-next">
-            <span className="tv-h-oncall-label">Next</span>
-            <span className="tv-h-oncall-name">{oncallNames(next, idx)}</span>
-          </div>
+          {/* No underlined "—" placeholders: before the list's first week the
+              header says when on-call starts; with no list at all it says so. */}
+          {current ? (
+            <div className="tv-h-oncall-block">
+              <span className="tv-h-oncall-label">On-call</span>
+              <span className="tv-h-oncall-name tv-h-oncall-current">{oncallNames(current, idx)}</span>
+            </div>
+          ) : !next && (
+            <div className="tv-h-oncall-block tv-h-oncall-next">
+              <span className="tv-h-oncall-label">On-call</span>
+              <span className="tv-h-oncall-name" style={{ fontStyle: 'italic', fontWeight: 400 }}>not on the list</span>
+            </div>
+          )}
+          {next && (
+            <div className="tv-h-oncall-block tv-h-oncall-next">
+              <span className="tv-h-oncall-label">
+                {current ? 'Next' : `On-call from ${new Date(next.start + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'numeric', day: 'numeric' })}`}
+              </span>
+              <span className="tv-h-oncall-name">{oncallNames(next, idx)}</span>
+            </div>
+          )}
         </div>
       </div>
       <div className="tv-h-center">
