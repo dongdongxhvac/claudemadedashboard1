@@ -95,10 +95,10 @@ export default function BinneyManager() {
             {/* §05 — PM audit: this week's review queue for Binney + the way
                 into /audit (docs/pm-audit.md). */}
             <PmAuditPanel siteCode="binney" />
-            {/* Assign PMs · Cove — SWITCHED OFF 2026-11-18 (management,
-                liability: the dashboard must not write to Cove). Renders
-                nothing while Vault COVE_WRITE_ENABLED is off (migration
-                0165). Kept so it can be switched back on. */}
+            {/* Assign PMs · Cove — the dashboard's one write to Cove. Off
+                2026-11-18 (management, liability), back on 2026-12-09
+                (user). Renders nothing while Vault COVE_WRITE_ENABLED is
+                off (migration 0165). */}
             <BinneyPmAssignPanel />
             {/* Clusters · Rounds · Weekend — the managers' paper sheets
                 (crews by cluster, buildings → rounds group, Week A/B

@@ -121,18 +121,18 @@ failed"; the previous mirror stays on screen.
 
 ## Cove PM assign watcher (`pm_assign_watcher.py`) — Binney manager page
 
-> **SWITCHED OFF 2026-11-18.** Management decision (liability): the dashboard
-> must not write to Cove. One switch turns every layer off: the Vault secret
-> `COVE_WRITE_ENABLED` (migration 0165), read through `cove_write_enabled()`.
-> While it is off the panel is hidden, `pm_assign_requests` refuses every
-> insert, and this watcher returns without contacting Cove. On the VM, stop
-> the timer too:
+> **ON since 2026-12-09** (switched off 2026-11-18 by a management decision
+> on liability; the user switched it back on). One switch turns every layer
+> off and on: the Vault secret `COVE_WRITE_ENABLED` (migration 0165), read
+> through `cove_write_enabled()`. While it is off the panel is hidden,
+> `pm_assign_requests` refuses every insert, and this watcher returns
+> without contacting Cove. To switch off again:
 >
->     sudo systemctl disable --now binney-pm-assign.timer
+>     select set_app_secret('COVE_WRITE_ENABLED', 'false');   -- Supabase
+>     sudo systemctl disable --now binney-pm-assign.timer     # VM
 >
-> Switching it back on needs an explicit decision. Then:
-> `select set_app_secret('COVE_WRITE_ENABLED', 'true');` in Supabase, and
-> `sudo systemctl enable --now binney-pm-assign.timer` on the VM.
+> and back on: `select set_app_secret('COVE_WRITE_ENABLED', 'true');` and
+> `sudo systemctl enable --now binney-pm-assign.timer`.
 > Everything else in `watcher/` only READS Cove and is not affected.
 
 The only script here that WRITES to Cove. The Binney manager page's

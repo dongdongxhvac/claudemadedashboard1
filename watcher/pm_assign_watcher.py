@@ -1,11 +1,11 @@
 r"""PM assign watcher — services the dashboard's "Assign in Cove" button.
 
-SWITCHED OFF 2026-11-18. Management decision (liability): the dashboard must
-not write to Cove. main() reads the master switch first (cove_write_enabled(),
-Vault COVE_WRITE_ENABLED, migration 0165) and returns without contacting Cove
-while it is off. The VM timer should also be stopped:
+ON since 2026-12-09 (switched off 2026-11-18 by a management decision on
+liability; the user switched it back on). main() reads the master switch
+first (cove_write_enabled(), Vault COVE_WRITE_ENABLED, migration 0165) and
+returns without contacting Cove while it is off. To switch off again, set
+the flag to 'false' and stop the VM timer:
     sudo systemctl disable --now binney-pm-assign.timer
-Kept, not deleted, so it can be switched back on by an explicit decision.
 
 The Binney manager page INSERTs into pm_assign_requests (migration 0156):
 one row = "set PM task <cove_task_id> to assignee <assignee_cove_id>". This

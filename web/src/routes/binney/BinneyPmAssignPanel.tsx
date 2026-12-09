@@ -16,12 +16,13 @@
 //
 // Managers only (manageScopeFor !== 'none') — the DB policy says the same.
 //
-// SWITCHED OFF 2026-11-18 (management, liability): the dashboard must not
-// write to Cove. The panel is kept, hidden behind useCoveWriteEnabled()
-// (Vault COVE_WRITE_ENABLED, migration 0165). While that is off the gate
-// below renders nothing and none of the panel's queries run; the database
-// and the VM watcher refuse on their own as well. Do not remove the gate or
-// flip the flag without an explicit decision from the user.
+// The dashboard's one write to Cove. Switched off 2026-11-18 (management,
+// liability) and back on 2026-12-09 by the user. The panel sits behind
+// useCoveWriteEnabled() (Vault COVE_WRITE_ENABLED, migration 0165). While
+// that is off the gate below renders nothing and none of the panel's
+// queries run; the database and the VM watcher refuse on their own as
+// well. Do not remove the gate or flip the flag without an explicit
+// decision from the user.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../../lib/auth';
 import { useMe, manageScopeFor } from '../../hooks/useMe';

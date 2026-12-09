@@ -6,14 +6,18 @@ the user pulls and hard-refreshes. Before every push: `cd web && node --experime
 src/lib/trainingBoard.test.ts && npx tsc -b && npm run lint && npm run build` — lint baseline is
 64 problems (32 errors, 32 warnings) and must not grow.
 
-## Cove is read-only from the dashboard (user 2026-11-18, management / liability)
+## Cove writes: PM assignment only (off 2026-11-18, back on 2026-12-09 by the user)
 
-The dashboard must NOT write to Cove. Pollers may read. The one write path, the Binney "Assign PMs · Cove"
-panel (`BinneyPmAssignPanel.tsx` → `pm_assign_requests` → `watcher/pm_assign_watcher.py` → Cove
-`UpdatePMTask`), is kept but switched off by one flag: Vault `COVE_WRITE_ENABLED` (migration 0165,
-`cove_write_enabled()`). Off = panel renders nothing, the table refuses inserts (trigger + RLS), the watcher
-returns before contacting Cove. Do not flip the flag, remove a gate, or add any other Cove mutation unless
-the user explicitly says the decision has changed.
+The dashboard writes to Cove in exactly one place: the Binney "Assign PMs · Cove" panel
+(`BinneyPmAssignPanel.tsx` → `pm_assign_requests` → `watcher/pm_assign_watcher.py` → Cove `UpdatePMTask`),
+where a manager picks the engineer for each PM. It was switched off on 2026-11-18 (management / liability)
+and the user switched it back on 2026-12-09. One flag controls every layer: Vault `COVE_WRITE_ENABLED`
+(migration 0165, `cove_write_enabled()`), now `true`, plus the VM timer `binney-pm-assign.timer`, now
+enabled. Off = panel renders nothing, the table refuses inserts (trigger + RLS), the watcher returns before
+contacting Cove (`select set_app_secret('COVE_WRITE_ENABLED', 'false');` and
+`systemctl disable --now binney-pm-assign.timer`). Keep the gates. Everything else only READS Cove: do not
+add any other Cove mutation, or anything that assigns without a manager choosing, unless the user
+explicitly asks for it.
 
 ## PM audit weeks (user 2026-11-23)
 
