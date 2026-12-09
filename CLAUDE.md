@@ -52,7 +52,8 @@ Rules the user has fixed — keep them unless told otherwise:
   (7 PlantLog · building round) the marks are ◐ learning · ✓ solo · → next week and the latest note's
   mark is the round's state; the hours box is just hours (whole numbers).
 - **Items 7 + 9 are one item**; equipment rows in "Find It & Tag It" (boiler, cooling tower, AHU,
-  chiller, BMS) are two parts: `a` overview + quiz, `b` find it / tag it.
+  chiller) are two parts: `a` overview + quiz, `b` find it / tag it. BMS — Find It On Screen is one
+  item (user 2026-12-09, 20a removed), keyed as its former `.tagit` part so the saved records stay.
 - **Week chips** are review sessions, not calendar weeks. Exactly one selected at a time, click again
   to unselect, nothing is written on click; Save needs a selected week and stamps today's date on it
   the first time. "+ week" adds sessions past 8. "↺ reset W{n}" clears a session's date (and, on a

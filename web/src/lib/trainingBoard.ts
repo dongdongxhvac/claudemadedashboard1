@@ -130,8 +130,11 @@ export const roundOf = (rows: Pick<BoardRow, 'item_key' | 'week' | 'note' | 'val
   if (isRound(fromNote)) return fromNote;
   return isRound(r?.value?.round) ? r.value.round : null;   // rows saved before notes carried the state
 };
-/** Items in the "Find It & Tag It" section that are a major piece of equipment get the two parts. */
-const EQUIPMENT_RE = /^(boiler|cooling tower|ahu|chiller|bms)\b/i;
+/** Items in the "Find It & Tag It" section that are a major piece of equipment get the two parts.
+ *  BMS (Find It On Screen) has no overview part (user 2026-12-09): one item, keyed as its tag-it part so the
+ *  records already saved against "20b" stay attached. */
+const EQUIPMENT_RE = /^(boiler|cooling tower|ahu|chiller)\b/i;
+const SCREEN_ONLY_RE = /^bms\b/i;
 export const PART_LABEL = { overview: 'overview + quiz', tagit: 'find it / tag it' } as const;
 export const itemNum = (it: BoardItem) => `${it.num}${it.part === 'overview' ? 'a' : it.part === 'tagit' ? 'b' : ''}`;
 /** Grade per item (value.grade), one pill with the status (user 2026-11-03): R · review → next week,
@@ -305,6 +308,8 @@ export function parseTrainingBoard(html: string): TrainingBoardDef {
         // the overview part keeps the row's own key (earlier records stay attached to it)
         sec.items.push({ ...base, part: 'overview', text: `${text} · ${PART_LABEL.overview}` });
         sec.items.push({ ...base, key: `${base.key}.tagit`, part: 'tagit', text: `${text} · ${PART_LABEL.tagit}` });
+      } else if (/find it/i.test(stitle) && SCREEN_ONLY_RE.test(text)) {
+        sec.items.push({ ...base, key: `${base.key}.tagit` });
       } else {
         sec.items.push(base);
       }
