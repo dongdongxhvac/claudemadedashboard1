@@ -145,3 +145,18 @@ the existing two (that page needs each sheet for the roster pills' percentages).
 python3 seed/training/new-hire/print_station.py --station "web/public/training/licensed hvac development program/print_station.html" --src /tmp/hvac-src unpack
 python3 seed/training/new-hire/print_station.py --station "web/public/training/licensed hvac development program/print_station.html" --src /tmp/hvac-src pack
 ```
+
+## Existing-engineer baseline — guideline for reworking overviews and find-it/tag-it (user 2026-12-09)
+
+Every overview and tag-it sheet in the baseline is rewritten to one test: **it should make
+communication more efficient when the engineer is on the phone with the manager or a technician —
+they know what they are looking for.** Anything that does not serve that call is cut.
+
+- BMS overview = one page, one diagram: graphics (user interface) → controller (command / status) →
+  relay / contactor / VFD (control the high-power components) → equipment (fan, heater, actuator), plus
+  the two kinds of points: hardware (I/O — AI / AO / BI / BO, something to meter) and software (setpoint,
+  occupancy, converted value — nothing to meter, call controls).
+- BMS find-it = find the graphics page, the alarm page and a trend for five systems: chiller, cooling
+  tower, boiler, AHU, CW / CHW pumps (15 ticks). The 6-system "navigation" sheet and its worked example
+  stay in the new-hire station only.
+- Station rows keep their key-bearing titles ("BMS Overview …", "Find It On Screen …").
