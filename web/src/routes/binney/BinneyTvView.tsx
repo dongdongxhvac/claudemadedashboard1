@@ -35,7 +35,7 @@ import {
 import { useBinneySiteId } from './hooks/useBinneySiteId';
 import { useBinneyClusterIndex, type ClusterIndex, type ClusterPerson } from './hooks/useBinneyClusterIndex';
 import { useBinneyPmRows, useBinneyWoRows, useBinneyLaborDaily, useBinneyPmCloses, useBinneySnapshotAges } from './hooks/useBinneySnapshots';
-import { useSiteReference, useWeekendPlans } from './hooks/useBinneyOps';
+import { useSiteReference, useWeekendPlans, useBinneyBuildings, useBinneyDedicated, type BinneyBuilding, type BinneyDedicated } from './hooks/useBinneyOps';
 import { usePtoRequests, isPartialDay, partialDayLabel, type PtoRequest } from './hooks/useBinneyPto';
 
 /** Column order, left to right (see the header comment). */
@@ -86,6 +86,8 @@ function BinneyTvInner() {
   const rotQ = useSiteReference<RoundsRotation>('rounds_rotation');
   const ocQ = useSiteReference<BinneyOncall>('oncall');
   const plansQ = useWeekendPlans();
+  const buildingsQ = useBinneyBuildings();
+  const dedicatedQ = useBinneyDedicated();
   const weatherQ = useWeather();
   const focusQ = useActiveFocusItems();
   const siteQ = useBinneySiteId();
@@ -112,19 +114,9 @@ function BinneyTvInner() {
     ),
     status: (
       <div className="tv2-col" key="status">
-        <NotConnectedTile
-          title="Heartbeats · Plantlog"
-          accent="#dc2626"
-          lines={[
-            'No BMS heartbeat feed is connected for Binney St yet.',
-            'Plantlog round compliance is not being pulled for Binney St yet.',
-          ]}
-        />
-        <NotConnectedTile
-          title="LOTO · Equipment attention"
-          accent="#dc2626"
-          lines={['No Binney St equipment is in the building KB yet, so there are no locks or out-of-service units to show.']}
-        />
+        <ClustersTile buildings={buildingsQ.data ?? []} dedicated={dedicatedQ.data ?? []} idx={idx} loading={buildingsQ.isLoading || idx.loading} />
+        <PlaceholderTile title="Heartbeats · Plantlog" line="Placeholder · no BMS heartbeat or Plantlog feed for Binney St yet" />
+        <PlaceholderTile title="LOTO" line="Placeholder · no Binney St equipment in the building KB yet" />
       </div>
     ),
     rounds: (
@@ -461,16 +453,91 @@ function CrewTile({ closes, labor, pto, engineers, laborAge, now }: {
 
 // ── Tiles with no Binney feed yet ─────────────────────────────────────────
 
-function NotConnectedTile({ title, accent, lines }: { title: string; accent: string; lines: string[] }) {
+/** A feed Binney St does not have yet: title and one line, content-sized
+ *  (user 2026-12-09: heartbeat as a placeholder, LOTO smaller for now). */
+function PlaceholderTile({ title, line }: { title: string; line: string }) {
   return (
-    <section className="tv-panel" style={{ borderTopColor: accent }}>
+    <section className="tv-panel tv2-fit btv-ph" style={{ borderTopColor: '#475569' }}>
+      <h2 className="tv-panel-title">{title}</h2>
+      <p>{line}</p>
+    </section>
+  );
+}
+
+// ── Clusters: buildings and engineers (user 2026-12-09) ───────────────────
+
+const CREW_TAG: Record<'sunday' | 'saturday' | 'none', string> = { sunday: 'Sun–Wed', saturday: 'Wed–Sat', none: 'Mon–Fri' };
+const ROLE_ROWS: { role: 'round' | 'floater' | 'bms'; label: string }[] = [
+  { role: 'round', label: 'Round' }, { role: 'floater', label: 'Floater' }, { role: 'bms', label: 'BMS' },
+];
+/** "Assembly Innovation Park" → "AIP" for the small dedicated-building tag. */
+function buildingTag(code: string): string {
+  const words = code.trim().split(/\s+/);
+  return words.length >= 3 && words.every((w) => /^[A-Za-z]/.test(w)) ? words.map((w) => w[0].toUpperCase()).join('') : code;
+}
+
+/** East | West side by side: the manager, the buildings of each rounds
+ *  group (E1 · E2 / W1 · W2), then the cluster's engineers by role with
+ *  their crew. Buildings and people with no cluster are not listed. */
+function ClustersTile({ buildings, dedicated, idx, loading }: {
+  buildings: BinneyBuilding[];
+  dedicated: BinneyDedicated[];
+  idx: ClusterIndex;
+  loading: boolean;
+}) {
+  const active = buildings.filter((b) => b.active && b.cluster);
+  const engineers = idx.people.filter((p) => p.role === 'engineer' && !p.is_manager && p.cluster);
+  const dedicatedOf = new Map(dedicated.map((d) => [d.user_id, d.building_code]));
+  const natural = (x: BinneyBuilding, y: BinneyBuilding) => x.code.localeCompare(y.code, undefined, { numeric: true });
+  return (
+    <section className="tv-panel btv-cl" style={{ borderTopColor: '#a78bfa' }}>
       <div className="tv-panel-titlerow">
-        <h2 className="tv-panel-title">{title}</h2>
-        <div className="tv-panel-meta">not connected</div>
+        <h2 className="tv-panel-title">Clusters</h2>
+        <div className="tv-panel-meta">buildings · engineers · <span className="btv-star">★</span>lead</div>
       </div>
-      <div className="tv-panel-body btv-empty">
-        {lines.map((l) => <p key={l}>{l}</p>)}
-      </div>
+      {active.length === 0 && engineers.length === 0 ? (
+        <div className="tv-panel-body btv-empty"><p>{loading ? 'Loading…' : 'No buildings or engineers are assigned to a cluster yet.'}</p></div>
+      ) : (
+        <div className="tv-panel-body btv-cl-body">
+          {CLUSTERS.map((c) => {
+            const mine = active.filter((b) => b.cluster === c);
+            const groups = Array.from(new Set(mine.map((b) => b.rounds_group ?? ''))).sort();
+            const people = engineers.filter((p) => p.cluster === c);
+            return (
+              <div key={c} className={`btv-cl-col btv-cl-${c}`}>
+                <div className="btv-cl-head">
+                  <span>{c === 'east' ? 'East' : 'West'}</span>
+                  <span className="btv-cl-mgr">{idx.managers[c][0]?.full_name ?? ''}</span>
+                </div>
+                {groups.map((g) => (
+                  <div key={g || 'none'} className="btv-cl-block">
+                    <div className="btv-cl-label">{g || 'No round group'}<span>{mine.filter((b) => (b.rounds_group ?? '') === g).length} bldgs</span></div>
+                    {mine.filter((b) => (b.rounds_group ?? '') === g).sort(natural).map((b) => (
+                      <div key={b.id} className="btv-cl-line">{b.short_code || b.name || b.code}</div>
+                    ))}
+                  </div>
+                ))}
+                <div className="btv-cl-rule" />
+                {ROLE_ROWS.map(({ role, label }) => {
+                  const list = people.filter((p) => (p.cluster_role ?? 'round') === role).sort((x, y) => x.full_name.localeCompare(y.full_name));
+                  if (list.length === 0) return null;
+                  return (
+                    <div key={role} className="btv-cl-block">
+                      <div className="btv-cl-label">{label}<span>{list.length}</span></div>
+                      {list.map((p) => (
+                        <div key={p.user_id} className="btv-cl-line btv-cl-person">
+                          <span className="btv-cl-name">{p.is_lead && <span className="btv-star">★</span>}{p.full_name}</span>
+                          <span className="btv-cl-crew">{dedicatedOf.has(p.user_id) ? buildingTag(dedicatedOf.get(p.user_id)!) : CREW_TAG[p.crew ?? 'none']}</span>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }
@@ -753,6 +820,29 @@ function BinneyTvStyles() {
       .btv-work .tv-today-list li { display: flex; font-size: 0.8vw; padding: 0.08vw 0.4vw; overflow: hidden; }
       .btv-work .tv-today-name { overflow: hidden; text-overflow: ellipsis; }
       .btv-work .tv-today-over { margin-left: auto; font-size: 0.64vw; }
+
+      /* Placeholders: a title and one line, nothing more. */
+      .btv-ph { padding-top: 0.35vw !important; padding-bottom: 0.4vw !important; }
+      .btv-ph .tv-panel-title { font-size: 0.82vw; color: #94a3b8; }
+      .btv-ph p { margin: 0.1vw 0 0; color: #64748b; font-size: 0.72vw; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+      /* Clusters: East | West, buildings by round group, then engineers by role. */
+      .btv-cl-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 0.5vw; min-height: 0; overflow: hidden; align-content: start; }
+      .btv-cl-col { min-width: 0; display: flex; flex-direction: column; gap: 0.28vw; }
+      .btv-cl-col + .btv-cl-col { border-left: 1px solid #1e293b; padding-left: 0.5vw; }
+      .btv-cl-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.4vw; padding: 0.12vw 0.45vw; border-radius: 3px; font-size: 0.95vw; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
+      .btv-cl-east .btv-cl-head { color: #93c5fd; background: rgba(59, 130, 246, 0.14); }
+      .btv-cl-west .btv-cl-head { color: #fcd34d; background: rgba(245, 158, 11, 0.12); }
+      .btv-cl-mgr { font-size: 0.72vw; font-weight: 600; letter-spacing: 0.02em; text-transform: none; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .btv-cl-label { display: flex; align-items: baseline; justify-content: space-between; font-size: 0.7vw; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; margin-top: 0.1vw; }
+      .btv-cl-east .btv-cl-label { color: #93c5fd; }
+      .btv-cl-west .btv-cl-label { color: #fcd34d; }
+      .btv-cl-label span { font-weight: 500; letter-spacing: 0.06em; color: #64748b; }
+      .btv-cl-line { font-size: 0.84vw; line-height: 1.3; color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .btv-cl-person { display: flex; align-items: baseline; justify-content: space-between; gap: 0.25vw; font-size: 0.8vw; }
+      .btv-cl-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      .btv-cl-crew { flex: 0 0 auto; font-size: 0.6vw; color: #64748b; letter-spacing: 0.02em; }
+      .btv-cl-rule { border-top: 1px solid #1e293b; margin: 0.15vw 0 0; }
 
       .btv-empty { display: flex; flex-direction: column; justify-content: center; gap: 0.5vw; }
       .btv-empty p { margin: 0; color: #64748b; font-size: 0.9vw; line-height: 1.4; font-style: italic; }
