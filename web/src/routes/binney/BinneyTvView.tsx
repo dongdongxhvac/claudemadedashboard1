@@ -714,11 +714,9 @@ function PtoOncallTile({ engineers, pto, oncall, idx, now }: {
           ) : (
             <>
               {current && (
-                <div className="btv-oc-now">
-                  <div className="btv-oc-now-head"><span className="btv-oc-tag">On call now</span><span>{md(current.start)} – {md(current.end)}</span></div>
-                  <div className="btv-oc-pair">
-                    {oncallWeekView(oncall, current).map((slot, i) => <Fragment key={i}>{slotCell(current, slot, true)}</Fragment>)}
-                  </div>
+                <div className="btv-oc-row btv-oc-now">
+                  <span className="btv-oc-dates"><span className="btv-oc-tag">now</span>{md(current.start)}–{md(current.end)}</span>
+                  {oncallWeekView(oncall, current).map((slot, i) => <Fragment key={i}>{slotCell(current, slot, true)}</Fragment>)}
                 </div>
               )}
               <div className="btv-oc-list">
@@ -788,14 +786,14 @@ function BinneyTvStyles() {
       .btv-oc-name { white-space: nowrap; }
       .btv-oc-head { display: flex; justify-content: space-between; align-items: baseline; }
       .btv-oc-key { font-size: 0.68vw; color: #64748b; letter-spacing: 0.06em; }
-      /* This week: its own card, names large, never squeezed by a tag. */
-      .btv-oc-now { border: 1px solid rgba(252, 165, 165, 0.45); background: rgba(252, 165, 165, 0.10); border-radius: 5px; padding: 0.35vw 0.6vw 0.45vw; }
-      .btv-oc-now-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 0.8vw; color: #cbd5e1; font-variant-numeric: tabular-nums; }
-      .btv-oc-tag { font-size: 0.66vw; text-transform: uppercase; letter-spacing: 0.14em; color: #fca5a5; font-weight: 800; }
-      .btv-oc-pair { display: grid; grid-template-columns: 1fr 1fr; column-gap: 0.7vw; margin-top: 0.15vw; }
-      .btv-oc-now .btv-oc-slot > .btv-oc-name { font-size: 1.3vw; font-weight: 800; color: #fecaca; }
+      /* This week: the same row as the rest (user 2026-12-09: "make it smaller"),
+         tinted, names a touch larger, "now" over the dates so it never squeezes a name. */
+      .btv-oc-row.btv-oc-now { border: 1px solid rgba(252, 165, 165, 0.45); background: rgba(252, 165, 165, 0.10); border-radius: 4px; align-items: center; padding-top: 0.16vw; padding-bottom: 0.16vw; }
+      .btv-oc-now .btv-oc-dates { display: flex; flex-direction: column; line-height: 1.15; color: #cbd5e1; padding-top: 0; }
+      .btv-oc-tag { font-size: 0.56vw; text-transform: uppercase; letter-spacing: 0.16em; color: #fca5a5; font-weight: 800; }
+      .btv-oc-now .btv-oc-slot > .btv-oc-name { font-size: 1.06vw; font-weight: 800; color: #fecaca; }
       /* Weeks after it: dates, then the two names in fixed columns. */
-      .btv-oc-list { display: flex; flex-direction: column; min-height: 0; overflow: hidden; margin-top: 0.2vw; }
+      .btv-oc-list { display: flex; flex-direction: column; min-height: 0; overflow: hidden; margin-top: 0.1vw; }
       .btv-oc-row { display: grid; grid-template-columns: 5.3vw 1fr 1fr; column-gap: 0.7vw; align-items: start; padding: 0.24vw 0.3vw 0.24vw 0.6vw; border-top: 1px solid #1e293b; }
       .btv-oc-row:first-child { border-top: 0; }
       .btv-oc-dates { color: #94a3b8; font-variant-numeric: tabular-nums; font-size: 0.85vw; padding-top: 0.08vw; white-space: nowrap; }
