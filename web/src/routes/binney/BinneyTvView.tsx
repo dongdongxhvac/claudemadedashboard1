@@ -28,9 +28,9 @@ import { woDaysSinceUpdate, WO_STALE_DAYS } from '../../hooks/useCurrentSnapshot
 import { isClosed, addDays, localISODate } from '../../lib/dashboard';
 import { BMR_HOLIDAYS } from '../../lib/bmrHolidays';
 import {
-  type Cluster, type Crew, type DayKey, type GroupCode, type RoundsRotation, type BinneyOncall, type BinneyOncallWeek,
+  type Cluster, type Crew, type DayKey, type GroupCode, type RoundsRotation, type BinneyOncall,
   DAY_KEYS, DAY_LABELS, weekLetterFor, sundayOf, dayKeyOf, splitNames, shortNameIn, traineesFor, uniqueShortName,
-  oncallAround, resolveName,
+  oncallAround, oncallOn, oncallWeekView, isoAddDays, type OncallSlotView,
 } from '../../lib/binneyRounds';
 import { useBinneySiteId } from './hooks/useBinneySiteId';
 import { useBinneyClusterIndex, type ClusterIndex, type ClusterPerson } from './hooks/useBinneyClusterIndex';
@@ -45,7 +45,7 @@ const BTV_WIDTHS: Record<'work' | 'status' | 'rounds', string> = { work: '28fr',
 const WORKLOAD_AHEAD_DAYS = 4;
 const CREW_WINDOW_DAYS = 8;
 const COVERAGE_DAYS = 7;
-const ONCALL_ROWS = 9;
+const ONCALL_ROWS = 8;   // weeks listed under the "on call now" card
 const HOLIDAY_ISOS = new Set(BMR_HOLIDAYS.map((h) => h.date));
 
 function formatAge(now: Date, ts: string | null | undefined): string {
@@ -151,11 +151,31 @@ function BinneyTvInner() {
 
 // ── Header ────────────────────────────────────────────────────────────────
 
-/** "Gary L. · Tommy M." — the sheet's first names resolved to the roster. */
-function oncallNames(week: BinneyOncallWeek | null, idx: ClusterIndex): string {
-  if (!week || week.names.length === 0) return '—';
-  const roster = idx.people.map((p) => p.full_name);
-  return week.names.map((n) => shortNameIn(idx.resolve(n)?.full_name ?? n, roster)).join(' · ');
+/** "★ Gary L." — a name off the on-call list resolved to the roster, leads starred. */
+function OcName({ name, idx, plain }: { name: string; idx: ClusterIndex; plain?: boolean }) {
+  const p = idx.resolve(name);
+  const roster = idx.people.map((x) => x.full_name);
+  return (
+    <span className="btv-oc-name">
+      {p?.is_lead && !plain && <span className="btv-star">★</span>}
+      {shortNameIn(p?.full_name ?? name, roster)}
+    </span>
+  );
+}
+
+/** "★ Gary L. · Tommy M." for the header. */
+function OcNames({ names, idx }: { names: string[]; idx: ClusterIndex }) {
+  if (names.length === 0) return <>—</>;
+  return (
+    <>
+      {names.map((n, i) => (
+        <Fragment key={i}>
+          {i > 0 && <span style={{ margin: '0 0.3vw', opacity: 0.6 }}>·</span>}
+          <OcName name={n} idx={idx} />
+        </Fragment>
+      ))}
+    </>
+  );
 }
 
 function BinneyHeader({ now, oncall, idx, weather, focusItems }: {
@@ -167,7 +187,12 @@ function BinneyHeader({ now, oncall, idx, weather, focusItems }: {
 }) {
   const dateStr = now.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
   const timeStr = now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', hour12: true });
-  const { current, next } = oncallAround(oncall, localISODate(now));
+  // Who is actually on call today (swaps and covers applied), and who holds next week.
+  const todayIso = localISODate(now);
+  const { next } = oncallAround(oncall, todayIso);
+  const onNow = oncallOn(oncall, todayIso);
+  const current = onNow.week;
+  const nextNames = next ? oncallWeekView(oncall, next).map((x) => x.holder) : [];
   const wx = weather ? weatherDescription(weather.weathercode, weather.is_day) : null;
   const isHot = weather?.high != null && weather.high >= 90;
   const announcements = focusItems.slice(0, 2);
@@ -183,7 +208,7 @@ function BinneyHeader({ now, oncall, idx, weather, focusItems }: {
           {current ? (
             <div className="tv-h-oncall-block">
               <span className="tv-h-oncall-label">On-call</span>
-              <span className="tv-h-oncall-name tv-h-oncall-current">{oncallNames(current, idx)}</span>
+              <span className="tv-h-oncall-name tv-h-oncall-current"><OcNames names={onNow.people.map((x) => x.name)} idx={idx} /></span>
             </div>
           ) : !next && (
             <div className="tv-h-oncall-block tv-h-oncall-next">
@@ -196,7 +221,7 @@ function BinneyHeader({ now, oncall, idx, weather, focusItems }: {
               <span className="tv-h-oncall-label">
                 {current ? 'Next' : `On-call from ${new Date(next.start + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'numeric', day: 'numeric' })}`}
               </span>
-              <span className="tv-h-oncall-name">{oncallNames(next, idx)}</span>
+              <span className="tv-h-oncall-name"><OcNames names={nextNames} idx={idx} /></span>
             </div>
           )}
         </div>
@@ -590,9 +615,36 @@ function PtoOncallTile({ engineers, pto, oncall, idx, now }: {
 
   const todayIso = localISODate(now);
   const { current, upcoming } = oncallAround(oncall, todayIso);
-  const rows = upcoming.slice(0, ONCALL_ROWS);
+  const later = upcoming.filter((w) => w !== current).slice(0, ONCALL_ROWS);
   const md = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' });
-  const person = (n: string) => resolveName(n, idx.people) ?? null;
+  const wd = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'short' });
+  // One name on the list for a week. The list is never rewritten: a swapped
+  // or covered name stays, crossed out, under whoever has it now; a day
+  // cover is a small line with its days. `live` = this week, so the big name
+  // is whoever is on call TODAY.
+  const slotCell = (week: { start: string; end: string }, slot: OncallSlotView, live: boolean) => {
+    const days = slot.dayChanges.filter((c) => c.ends_on >= todayIso);
+    const today = live ? days.find((c) => c.starts_on <= todayIso && todayIso <= c.ends_on) ?? null : null;
+    const span = (a: string, b: string) => {
+      const from = a < week.start ? week.start : a;
+      const to = b >= week.end ? isoAddDays(week.end, -1) : b;
+      return from === to ? wd(from) : `${wd(from)}–${wd(to)}`;
+    };
+    return (
+      <div className="btv-oc-slot">
+        <OcName name={today?.cover ?? slot.holder} idx={idx} />
+        {slot.weekChange && (
+          <span className="btv-oc-sub"><s><OcName name={slot.original} idx={idx} plain /></s> {slot.weekChange.swap_id ? 'swap' : 'cover'}</span>
+        )}
+        {days.map((c) => (
+          <span key={c.id} className="btv-oc-sub">
+            {span(c.starts_on, c.ends_on)}{' '}
+            {c === today ? <>for <s><OcName name={slot.holder} idx={idx} plain /></s></> : <b><OcName name={c.cover} idx={idx} plain /></b>}
+          </span>
+        ))}
+      </div>
+    );
+  };
 
   return (
     <section className="tv-panel" style={{ borderTopColor: '#fbbf24' }}>
@@ -653,33 +705,32 @@ function PtoOncallTile({ engineers, pto, oncall, idx, now }: {
           </div>
         </div>
         <div className="btv-po-col btv-oc">
-          <div className="tv-workload-section-label">On-call · changes Wednesday</div>
-          {rows.length === 0 ? (
+          <div className="tv-workload-section-label btv-oc-head">
+            <span>On-call · changes Wednesday</span>
+            <span className="btv-oc-key"><span className="btv-star">★</span> lead</span>
+          </div>
+          {!current && later.length === 0 ? (
             <p className="btv-oc-none">No on-call weeks on the list.</p>
           ) : (
-            <ul className="btv-oc-list">
-              {rows.map((w) => (
-                <li key={w.start} className={w === current ? 'btv-oc-now' : undefined}>
-                  <span className="btv-oc-dates">{md(w.start)}–{md(w.end)}</span>
-                  <span className="btv-oc-names">
-                    {w.names.map((n, i) => {
-                      const p = person(n);
-                      return (
-                        <Fragment key={i}>
-                          {i > 0 && <span className="btv-oc-dot">·</span>}
-                          <span className={p?.cluster_role === 'floater' ? 'btv-oc-floater' : undefined}>
-                            {shortNameIn(p?.full_name ?? n, roster)}
-                          </span>
-                        </Fragment>
-                      );
-                    })}
-                  </span>
-                  {w === current && <span className="btv-oc-tag">now</span>}
-                </li>
-              ))}
-            </ul>
+            <>
+              {current && (
+                <div className="btv-oc-now">
+                  <div className="btv-oc-now-head"><span className="btv-oc-tag">On call now</span><span>{md(current.start)} – {md(current.end)}</span></div>
+                  <div className="btv-oc-pair">
+                    {oncallWeekView(oncall, current).map((slot, i) => <Fragment key={i}>{slotCell(current, slot, true)}</Fragment>)}
+                  </div>
+                </div>
+              )}
+              <div className="btv-oc-list">
+                {later.map((w) => (
+                  <div key={w.start} className="btv-oc-row">
+                    <span className="btv-oc-dates">{md(w.start)}–{md(w.end)}</span>
+                    {oncallWeekView(oncall, w).map((slot, i) => <Fragment key={i}>{slotCell(w, slot, false)}</Fragment>)}
+                  </div>
+                ))}
+              </div>
+            </>
           )}
-          <div className="btv-oc-key"><span className="btv-oc-floater">yellow</span> = floater</div>
         </div>
       </div>
     </section>
@@ -729,21 +780,31 @@ function BinneyTvStyles() {
       .btv-rr-shadow th { font-style: italic; color: #64748b; }
       .btv-rr-shadow td { color: #6ee7b7; font-size: 0.9vw; }
 
-      .btv-po { display: grid; grid-template-columns: 1.15fr 1fr; gap: 1vw; min-height: 0; }
+      .btv-po { display: grid; grid-template-columns: 1fr 1.12fr; gap: 1vw; min-height: 0; }
       .btv-po-col { display: flex; flex-direction: column; gap: 0.3vw; min-height: 0; overflow: hidden; }
       .btv-hol { font-size: 0.6vw; text-transform: uppercase; letter-spacing: 0.1em; color: #6ee7b7; }
       .btv-oc { border-left: 1px solid #1e293b; padding-left: 1vw; }
-      .btv-oc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.12vw; }
-      .btv-oc-list li { display: flex; align-items: baseline; gap: 0.7vw; font-size: 0.98vw; padding: 0.14vw 0.4vw; border-radius: 3px; }
-      .btv-oc-dates { color: #94a3b8; font-variant-numeric: tabular-nums; font-size: 0.85vw; flex: 0 0 6.2vw; }
-      .btv-oc-names { color: #e2e8f0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .btv-oc-dot { color: #475569; margin: 0 0.35vw; }
-      .btv-oc-floater { color: #fde047; }
-      .btv-oc-now { background: rgba(252, 165, 165, 0.14); outline: 1px solid rgba(252, 165, 165, 0.45); }
-      .btv-oc-now .btv-oc-names { color: #fecaca; font-weight: 800; }
-      .btv-oc-tag { margin-left: auto; font-size: 0.62vw; text-transform: uppercase; letter-spacing: 0.12em; color: #fca5a5; font-weight: 700; }
-      .btv-oc-none { margin: 0; color: #64748b; font-size: 0.9vw; font-style: italic; }
-      .btv-oc-key { margin-top: auto; font-size: 0.68vw; color: #64748b; }
+      .btv-star { color: #fbbf24; margin-right: 0.22vw; font-size: 0.82em; }
+      .btv-oc-name { white-space: nowrap; }
+      .btv-oc-head { display: flex; justify-content: space-between; align-items: baseline; }
+      .btv-oc-key { font-size: 0.68vw; color: #64748b; letter-spacing: 0.06em; }
+      /* This week: its own card, names large, never squeezed by a tag. */
+      .btv-oc-now { border: 1px solid rgba(252, 165, 165, 0.45); background: rgba(252, 165, 165, 0.10); border-radius: 5px; padding: 0.35vw 0.6vw 0.45vw; }
+      .btv-oc-now-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 0.8vw; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+      .btv-oc-tag { font-size: 0.66vw; text-transform: uppercase; letter-spacing: 0.14em; color: #fca5a5; font-weight: 800; }
+      .btv-oc-pair { display: grid; grid-template-columns: 1fr 1fr; column-gap: 0.7vw; margin-top: 0.15vw; }
+      .btv-oc-now .btv-oc-slot > .btv-oc-name { font-size: 1.3vw; font-weight: 800; color: #fecaca; }
+      /* Weeks after it: dates, then the two names in fixed columns. */
+      .btv-oc-list { display: flex; flex-direction: column; min-height: 0; overflow: hidden; margin-top: 0.2vw; }
+      .btv-oc-row { display: grid; grid-template-columns: 5.3vw 1fr 1fr; column-gap: 0.7vw; align-items: start; padding: 0.24vw 0.3vw 0.24vw 0.6vw; border-top: 1px solid #1e293b; }
+      .btv-oc-row:first-child { border-top: 0; }
+      .btv-oc-dates { color: #94a3b8; font-variant-numeric: tabular-nums; font-size: 0.85vw; padding-top: 0.08vw; white-space: nowrap; }
+      .btv-oc-slot { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+      .btv-oc-slot > .btv-oc-name { color: #e2e8f0; font-weight: 600; font-size: 0.98vw; overflow: hidden; text-overflow: ellipsis; }
+      .btv-oc-sub { font-size: 0.68vw; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .btv-oc-sub s { color: #64748b; }
+      .btv-oc-sub b { color: #cbd5e1; font-weight: 700; }
+            .btv-oc-none { margin: 0; color: #64748b; font-size: 0.9vw; font-style: italic; }
     `}</style>
   );
 }

@@ -121,7 +121,33 @@ export function uniqueShortName(full: string, roster: string[]): string {
 /** One on-call week from the managers' "ON CALL thru …" sheet: two people,
  *  changeover on Wednesday (start = the Wednesday it begins, end = the next). */
 export type BinneyOncallWeek = { start: string; end: string; names: string[] };
-export type BinneyOncall = { weeks: BinneyOncallWeek[] };
+
+/** A change laid over the list (user 2026-12-09) — the list itself is never
+ *  rewritten, so the original name stays on screen, crossed out.
+ *    kind 'week' — `cover` takes `original`'s whole week (starts_on = the
+ *                  week's Wednesday, ends_on = the Tuesday that ends it).
+ *                  Two of them sharing `swap_id` are a swap of two weeks.
+ *    kind 'days' — `cover` stands in for some days only (ends_on inclusive). */
+export type BinneyOncallChange = {
+  id: string;
+  kind: 'week' | 'days';
+  original: string;
+  cover: string;
+  starts_on: string;
+  ends_on: string;
+  swap_id?: string | null;
+  reason?: string | null;
+  created_at: string;
+  created_by?: string | null;
+};
+export type BinneyOncall = { weeks: BinneyOncallWeek[]; changes?: BinneyOncallChange[] };
+
+/** YYYY-MM-DD plus n days (date-only maths, no timezone drift). */
+export function isoAddDays(iso: string, n: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d + n));
+  return t.toISOString().slice(0, 10);
+}
 
 /** The week on call on `iso` (start ≤ day < end) and the one after it. */
 export function oncallAround(oc: BinneyOncall | null | undefined, iso: string): {
@@ -132,6 +158,63 @@ export function oncallAround(oc: BinneyOncall | null | undefined, iso: string): 
   const upcoming = weeks.filter((w) => w.end > iso);
   const next = upcoming.find((w) => w.start > iso) ?? null;
   return { current, next, upcoming };
+}
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const newest = (a: BinneyOncallChange, b: BinneyOncallChange) => b.created_at.localeCompare(a.created_at);
+
+/** One name on the list for a week, with what was laid over it. */
+export type OncallSlotView = {
+  original: string;
+  /** Whole-week cover or swap half, if any (newest wins). */
+  weekChange: BinneyOncallChange | null;
+  /** Who holds the week after the week change. */
+  holder: string;
+  /** Day covers inside this week for this slot, earliest first. */
+  dayChanges: BinneyOncallChange[];
+};
+
+/** A list week with its changes resolved, slot by slot. */
+export function oncallWeekView(oc: BinneyOncall | null | undefined, week: BinneyOncallWeek): OncallSlotView[] {
+  const changes = oc?.changes ?? [];
+  const last = isoAddDays(week.end, -1);
+  return week.names.map((original) => {
+    const weekChange = changes
+      .filter((c) => c.kind === 'week' && sameName(c.original, original) && c.starts_on === week.start)
+      .sort(newest)[0] ?? null;
+    const holder = weekChange?.cover ?? original;
+    const dayChanges = changes
+      .filter((c) => c.kind === 'days' && c.starts_on <= last && c.ends_on >= week.start
+        && (sameName(c.original, original) || sameName(c.original, holder)))
+      .sort((a, b) => a.starts_on.localeCompare(b.starts_on) || newest(a, b));
+    return { original, weekChange, holder, dayChanges };
+  });
+}
+
+/** Who is actually on call on `iso`: the list week, then week changes, then
+ *  any day cover for that date. `changed` = someone other than the list name. */
+export function oncallOn(oc: BinneyOncall | null | undefined, iso: string): {
+  week: BinneyOncallWeek | null;
+  people: { name: string; original: string; changed: boolean }[];
+} {
+  const { current } = oncallAround(oc, iso);
+  if (!current) return { week: null, people: [] };
+  const people = oncallWeekView(oc, current).map((s) => {
+    const day = [...s.dayChanges].sort(newest).find((c) => c.starts_on <= iso && iso <= c.ends_on);
+    const name = day?.cover ?? s.holder;
+    return { name, original: s.original, changed: !sameName(name, s.original) };
+  });
+  return { week: current, people };
+}
+
+/** Changes that no longer match a name on the list (the list was edited
+ *  under them) — shown in the editor so they can be removed. */
+export function oncallOrphanChanges(oc: BinneyOncall | null | undefined): BinneyOncallChange[] {
+  const weeks = oc?.weeks ?? [];
+  return (oc?.changes ?? []).filter((c) => {
+    const touched = weeks.filter((w) => c.starts_on < w.end && c.ends_on >= w.start);
+    return !touched.some((w) => oncallWeekView(oc, w).some((s) => s.weekChange === c || s.dayChanges.includes(c)));
+  });
 }
 
 export function otherWeek(w: WeekLetter): WeekLetter {
