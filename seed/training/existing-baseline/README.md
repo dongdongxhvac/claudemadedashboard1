@@ -15,4 +15,7 @@ Two gates run inside `build_station.py` and stop the build:
   question's mean length, the correct option longest in 12–30 % of questions, answer positions
   balanced. The two tells from inbox #5: "always C" and "the longest one".
 
-Rule that follows from both: lay a diagram out, then measure it — never ship from a PNG glance.
+- page-count check — each doc renders to its expected page count (a card that grows one line
+  can push a footer onto a new page; the BMS overview did exactly that on 2026-12-09).
+
+Rule that follows from all three: lay a diagram out, then measure it — never ship from a PNG glance.

@@ -12,6 +12,21 @@ _svg_docs=[f for f in sorted(_glob.glob('/home/claude/v2/docs_v2/*.html')) if '<
 _r=subprocess.run(['python3','/home/claude/v2/check_svg.py',*_svg_docs],capture_output=True,text=True)
 print(_r.stdout.strip())
 if _r.returncode: raise SystemExit('SVG overlap check failed — fix the diagram before building the station')
+_EXPECTED_PAGES={'bms_overview_v2.html':3,'bms_find_on_screen_v2.html':1,'baseline_2wk_workflow.html':1,'group2_standard.html':1,
+ 'manager_sop_baseline.html':1,'baseline_tracker.html':3,'assessment_partA.html':6,'assessment_partB.html':3,
+ 'hvac_oneline_examples.html':4,'equipment_onelines.html':6}
+from playwright.sync_api import sync_playwright as _spw
+from pypdf import PdfReader as _PR
+with _spw() as _p:
+    _b=_p.chromium.launch(); _pg=_b.new_page(); _bad=[]
+    for _f,_n in _EXPECTED_PAGES.items():
+        _pg.goto('file:///home/claude/v2/docs_v2/'+_f); _pg.wait_for_timeout(300)
+        _pg.pdf(path='/tmp/_pc.pdf',landscape=True,prefer_css_page_size=True,print_background=True)
+        _got=len(_PR('/tmp/_pc.pdf').pages)
+        if _got!=_n: _bad.append(f'{_f}: {_got} pages, expected {_n}')
+    _b.close()
+if _bad: raise SystemExit('page-count check failed — '+'; '.join(_bad))
+print('page counts ok')
 for _g in ('/home/claude/v2/gen_quiz.py','/home/claude/v2/gen_bms_quiz.py'):
     _q=subprocess.run(['python3',_g],capture_output=True,text=True)
     if _q.returncode: raise SystemExit(_q.stderr.strip().splitlines()[-1])
