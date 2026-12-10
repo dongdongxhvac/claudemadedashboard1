@@ -5,7 +5,7 @@
 // sketched 2026-12-08:
 //   ┌── Binney Performance & Status · On-call · Next · weather · clock ──┐
 //   ├───────────────┬────────────────────────────────────┬───────────────┤
-//   │ WORKLOAD      │ CLUSTER ROUNDS                     │ CLUSTERS      │
+//   │ WORKLOAD      │ ROUNDS                             │ CLUSTERS      │
 //   │  (UPark tile) │  this week's A/B grid, today lit   │  engineers    │
 //   ├───────────────┼────────────────────────────────────┼───────────────┤
 //   │ PMS CLOSED ·  │ PTO (next 7 days) · ON-CALL        │ HEARTBEATS    │
@@ -488,7 +488,7 @@ function ClustersTile({ dedicated, pto, idx, now, loading }: {
   );
 }
 
-// ── Cluster rounds ────────────────────────────────────────────────────────
+// ── Rounds (titled "Cluster rounds" until the user shortened it, 2026-12-10) ──
 
 const CLUSTERS: Cluster[] = ['east', 'west'];
 
@@ -516,7 +516,7 @@ function ClusterRoundsTile({ rot, idx, plans, pto, now, loading }: {
   if (!rot) {
     return (
       <section className="tv-panel tv2-fit" style={{ borderTopColor: '#38bdf8' }}>
-        <div className="tv-panel-titlerow"><h2 className="tv-panel-title">Cluster rounds</h2></div>
+        <div className="tv-panel-titlerow"><h2 className="tv-panel-title">Rounds</h2></div>
         <div className="tv-panel-body btv-empty"><p>{loading ? 'Loading…' : 'No rounds rotation saved yet.'}</p></div>
       </section>
     );
@@ -576,7 +576,7 @@ function ClusterRoundsTile({ rot, idx, plans, pto, now, loading }: {
   return (
     <section className="tv-panel tv2-fit" style={{ borderTopColor: '#38bdf8' }}>
       <div className="tv-panel-titlerow">
-        <h2 className="tv-panel-title">Cluster rounds</h2>
+        <h2 className="tv-panel-title">Rounds</h2>
         <div className="tv-panel-meta">
           <span className="btv-week">Week {week}</span>
           <span style={{ margin: '0 0.4vw', color: '#475569' }}>·</span>
