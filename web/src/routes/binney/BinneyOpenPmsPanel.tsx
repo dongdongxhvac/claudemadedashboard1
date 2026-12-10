@@ -113,8 +113,10 @@ export function BinneyOpenPmsPanel() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search PM no · task · building · assignee"
-          className="border rounded px-2 py-0.5 t-small t-text"
-          style={{ ...inputStyle, width: 280 }}
+          className="rounded px-2 py-1 t-small t-text"
+          // Outlined all the time, not only on focus (user 2026-12-10): the
+          // search is the way into this list, so it should be easy to spot.
+          style={{ background: inputStyle.background, width: 300, border: '2px solid var(--color-accent)', borderRadius: 6, outlineColor: 'var(--color-accent)' }}
         />
         <label className="t-small t-text inline-flex items-center gap-1">
           <input type="checkbox" checked={unassignedOnly} onChange={(e) => setUnassignedOnly(e.target.checked)} />
