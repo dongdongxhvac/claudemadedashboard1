@@ -84,7 +84,7 @@ export const TV_LAYOUT_OPTIONS: { value: TvLayoutSetting; label: string; hint: s
 /** Binney St's choices on the Shop TV card (one board so far; Rotate is
  *  there for when a second one exists). */
 export const BINNEY_TV_LAYOUT_OPTIONS: { value: TvLayoutSetting; label: string; hint: string }[] = [
-  { value: 'btv',    label: `${TV_LAYOUT_SHORT.btv} · 3 columns`, hint: 'workload + PMs closed/labor | heartbeats & Plantlog, LOTO | cluster rounds, PTO + on-call' },
+  { value: 'btv',    label: `${TV_LAYOUT_SHORT.btv} · 3 columns`, hint: 'workload + PMs closed/labor | rounds, PTO + on-call | clusters, BMS heartbeats, LOTO' },
   { value: 'rotate', label: 'Rotate', hint: 'cycle the enabled boards on the clock, at the interval chosen beside it' },
 ];
 export function tvLayoutOptions(site: TvSite) {

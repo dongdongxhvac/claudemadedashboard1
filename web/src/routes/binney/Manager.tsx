@@ -1,7 +1,8 @@
 // Binney St manager view: PTO panel + Performance (Cove PMs/WOs/
 // labor via the Binney pollers, 2026-10-26) + Clusters · Rounds · Weekend
-// (0154, 2026-10-29). Plantlog, BMS alarms, overtime and meters stay
-// deferred until Binney has those data sources.
+// (0154, 2026-10-29) + BMS heartbeats (the daily report email, 0173,
+// 2026-12-10). Plantlog, BMS alarms, overtime and meters stay deferred
+// until Binney has those data sources.
 import { Link } from 'react-router-dom';
 import { DEFAULT_PROGRAM } from '../../lib/programs';
 import { useAuth } from '../../lib/auth';
@@ -10,6 +11,7 @@ import { BinneyPtoPanel } from './BinneyPtoPanel';
 import { BinneyWorkloadPanel } from './BinneyWorkloadPanel';
 import { BinneyOpenPmsPanel } from './BinneyOpenPmsPanel';
 import { BinneyOpsPanel } from './BinneyOpsPanel';
+import { BinneyHeartbeatPanel } from './BinneyHeartbeatPanel';
 import { SiteSwitcher } from './SiteSwitcher';
 import { FocusBoardBanner } from '../../components/FocusBoardBanner';
 import { PmAuditPanel } from '../../components/PmAuditPanel';
@@ -100,6 +102,9 @@ export default function BinneyManager() {
                 panel, the dashboard's one write to Cove; the user had the
                 assign controls removed on 2026-12-10. */}
             <BinneyOpenPmsPanel />
+            {/* BMS heartbeats — Power Automate's daily "Heartbeat Report"
+                email as a panel (user 2026-12-10); same rules as the wall. */}
+            <BinneyHeartbeatPanel />
             {/* Clusters · Rounds · Weekend — the managers' paper sheets
                 (crews by cluster, buildings → rounds group, Week A/B
                 rotation, weekend PM plan, the weekly hand-out). Migration

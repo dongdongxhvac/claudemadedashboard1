@@ -62,6 +62,7 @@ load_dotenv(HERE / ".env")
 sys.path.insert(0, str(HERE))
 
 from supabase_client import get_client  # noqa: E402
+from bms_heartbeat_report import parse_report as _parse_hb_report  # noqa: E402
 
 UTC = ZoneInfo("UTC")
 SITE_TZ = ZoneInfo("America/New_York")  # UPark is east coast — alarm timestamps in subject are local time
@@ -521,6 +522,26 @@ def _process_pa_heartbeat(M: imaplib.IMAP4_SSL, uid: bytes, label: str) -> dict 
     }
 
 
+def _process_hb_report(M: imaplib.IMAP4_SSL, uid: bytes, label: str, site_code: str = "binney") -> dict | None:
+    """Fetch one "Daily Heartbeat Report" email (Binney St: Power Automate's
+    one-table summary of the day's BMS heartbeats) and return a row for
+    bms_heartbeat_reports, or None when the email holds no heartbeat table.
+    The label is the classifier; the parsing is in bms_heartbeat_report.py."""
+    fetched = _fetch_msg(M, uid)
+    if not fetched or not fetched["gmail_msg_id"]:
+        return None
+    msg = email.message_from_bytes(fetched["raw_rfc822"])
+    subject_raw = _decode_header_str(msg.get("Subject"))
+    received_at = _internaldate_to_utc(fetched["internaldate"])
+    text, html = _extract_bodies(msg)
+    row = _parse_hb_report(subject=subject_raw, text=text, html=html, received_at=received_at, site_code=site_code)
+    if row is None:
+        print(f"    hb report: no heartbeat table in {subject_raw!r} — skipped")
+        return None
+    row["gmail_msg_id"] = fetched["gmail_msg_id"]
+    return row
+
+
 def _process_heartbeat(M: imaplib.IMAP4_SSL, uid: bytes, label: str) -> dict | None:
     """Fetch one heartbeat email and return a row ready for upsert into
     bms_heartbeats, or None if vendor classification fails."""
@@ -906,6 +927,8 @@ def main() -> int:
     ]
     hb_label = os.environ.get("GMAIL_HEARTBEAT_LABEL", "").strip()
     pa_label = os.environ.get("GMAIL_PA_HEARTBEAT_LABEL", "").strip()
+    # Binney St: the daily "Heartbeat Report" summary email (one table, all BMS).
+    rep_label = os.environ.get("GMAIL_BINNEY_HB_REPORT_LABEL", "").strip()
     if not (user and pw and alarm_labels):
         print("ERROR: GMAIL_USER / GMAIL_APP_PASSWORD / at least one alarm label must be set in watcher/.env",
               file=sys.stderr)
@@ -917,6 +940,7 @@ def main() -> int:
         print(f"  alarm label:     {l!r}")
     print(f"  heartbeat label: {hb_label!r}" if hb_label else "  heartbeat label: (unset — skipping)")
     print(f"  PA heartbeat:    {pa_label!r}" if pa_label else "  PA heartbeat:    (unset — skipping)")
+    print(f"  Binney report:   {rep_label!r}" if rep_label else "  Binney report:   (unset — skipping)")
     print("  step: connecting Supabase…")
     client = get_client()
     print("  step: connecting IMAP…")
@@ -924,6 +948,8 @@ def main() -> int:
     alarm_seen = alarm_added = 0
     hb_seen = hb_added = 0
     pa_seen = pa_added = 0
+    rep_seen = rep_added = 0
+    rep_rows: list[dict] = []
     alarm_rows: list[dict] = []
     hb_rows: list[dict] = []
     pa_rows: list[dict] = []
@@ -969,6 +995,9 @@ def main() -> int:
         if pa_label:
             M, (pa_seen, pa_rows) = _drain_with_reconnect(M, pa_label, _process_pa_heartbeat)
             print(f"  [{pa_label}] {pa_seen} msgs, {len(pa_rows)} processed")
+        if rep_label:
+            M, (rep_seen, rep_rows) = _drain_with_reconnect(M, rep_label, _process_hb_report)
+            print(f"  [{rep_label}] {rep_seen} msgs, {len(rep_rows)} reports")
         try:
             M.close()
         except Exception:
@@ -1014,25 +1043,33 @@ def main() -> int:
                     ignore_duplicates=True,
                 ).execute()
                 pa_added += len(resp.data) if resp.data else 0
+        if rep_rows:
+            resp = client.table("bms_heartbeat_reports").upsert(
+                rep_rows,
+                on_conflict="gmail_msg_id",
+                ignore_duplicates=True,
+            ).execute()
+            rep_added += len(resp.data) if resp.data else 0
     except Exception as e:
         print(f"ERROR (db write): {e}", file=sys.stderr)
         _update_state(
             status="error",
             err=str(e)[:1000],
-            seen=alarm_seen + hb_seen + pa_seen,
-            added=alarm_added + hb_added + pa_added,
+            seen=alarm_seen + hb_seen + pa_seen + rep_seen,
+            added=alarm_added + hb_added + pa_added + rep_added,
         )
         return 1
 
     _update_state(
         status="ok",
-        seen=alarm_seen + hb_seen + pa_seen,
-        added=alarm_added + hb_added + pa_added,
+        seen=alarm_seen + hb_seen + pa_seen + rep_seen,
+        added=alarm_added + hb_added + pa_added + rep_added,
         err=None,
     )
     print(f"[ok] alarms: seen={alarm_seen} new={alarm_added}  "
           f"heartbeats: seen={hb_seen} new={hb_added}  "
-          f"pa_heartbeats: seen={pa_seen} new={pa_added}")
+          f"pa_heartbeats: seen={pa_seen} new={pa_added}  "
+          f"binney_reports: seen={rep_seen} new={rep_added}")
     return 0
 
 

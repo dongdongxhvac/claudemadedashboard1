@@ -22,6 +22,8 @@ The canonical source for filter rules is
 | 5 | `from:jie.lao` AND `jll750mainbms@northeast-tech.com` | `UPark 730750 Alarms from power automa`**`tic`** ⚠ | `GMAIL_730750_ALARM_LABEL` | `northeasttech_730_750` | §10 |
 | 6 | `subject:(PA Heartbeat)` | `Power Automate Heartbeat` | `GMAIL_PA_HEARTBEAT_LABEL` | `power_automate_pa` | §09 PA-canary |
 
+| 7 | `subject:("Daily Heartbeat Report" Binney)` | `Binney BMS Heart Beat Report` | `GMAIL_BINNEY_HB_REPORT_LABEL` | — *(own table: `bms_heartbeat_reports`)* | Binney wall + Binney manager page |
+
 ¹ Legacy variable name — kept for back-compat with the original Siemens-only
 deployment. Holds the Siemens label, not a generic "alarms" label.
 
@@ -83,6 +85,38 @@ staleness rule), the heartbeat goes red.
 The PA flow itself sends a separate `PA Heartbeat` email (filter 6).
 That's the **upstream canary** — if PA itself is down, you stop getting
 test alarms from BMSes too, so we monitor PA's own pulse separately.
+
+---
+
+## Binney St daily heartbeat report (filter 7, 2026-12-10)
+
+Binney St does not forward each BMS's test alarm. A Power Automate flow
+there reads all of them and sends **one summary email a day** —
+`Daily Heartbeat Report- Binney`: a table of properties with an X under
+*Heartbeat Received* or *Missing Heartbeat*, under the sentence "Here are the
+daily Heartbeat Monitoring results for 12/9/2026 2:34 PM."
+
+To feed the dashboard that email has to reach the pollers' Gmail account
+(the flow adds the address as a recipient, or a second flow forwards it —
+a `FW:` copy parses the same). Then:
+
+1. Gmail filter `subject:("Daily Heartbeat Report" Binney)` → label
+   `Binney BMS Heart Beat Report` (skip the inbox).
+2. On the VM: `GMAIL_BINNEY_HB_REPORT_LABEL=Binney BMS Heart Beat Report`
+   in `/opt/dashboard/watcher/.env`, then `git pull`.
+
+`gmail_alarms_poller.py` → `_process_hb_report()` hands the email to
+[`bms_heartbeat_report.py`](./bms_heartbeat_report.py) (pure parser,
+self-test: `python bms_heartbeat_report.py`) and upserts one row per report
+into `bms_heartbeat_reports` (migration 0173): `results` =
+`[{property, ok}]`, `report_at_utc` = the time in the sentence (Eastern).
+A property with no X in either column counts as missing.
+
+The app side is `web/src/lib/bmsHeartbeatReport.ts` (latest report,
+"missing since", weekday-aware staleness — same tolerance as §09). The
+Binney wall tile lists **only** the buildings with no heartbeat, flashing
+red, with the last check time in the title row; the manager page's
+"BMS heartbeats" panel lists every building.
 
 ---
 

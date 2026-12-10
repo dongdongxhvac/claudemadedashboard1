@@ -8,7 +8,7 @@
 //   │ WORKLOAD      │ ROUNDS                             │ CLUSTERS      │
 //   │  (UPark tile) │  this week's A/B grid, today lit   │  engineers    │
 //   ├───────────────┼────────────────────────────────────┼───────────────┤
-//   │ PMS CLOSED ·  │ PTO (next 7 days) · ON-CALL        │ HEARTBEATS    │
+//   │ PMS CLOSED ·  │ PTO (next 7 days) · ON-CALL        │ BMS HEARTBEATS│
 //   │ LABOR         │                                    │ LOTO          │
 //   └───────────────┴────────────────────────────────────┴───────────────┘
 // Rounds / PTO in the middle, clusters and the placeholders on the right —
@@ -17,8 +17,11 @@
 //
 // Data: Cove snapshots scoped to Binney (useBinneySnapshots), the rounds
 // rotation + on-call list (site_reference), weekend plans, Binney PTO.
-// Binney has no BMS heartbeat feed, no Plantlog poller and no equipment in
-// the KB yet, so those two tiles say so instead of showing an all-clear.
+// BMS heartbeats (user 2026-12-10) are the daily "Heartbeat Report" email
+// Power Automate sends — one row per report in bms_heartbeat_reports (0173),
+// rules in lib/bmsHeartbeatReport.ts, shared with the manager page's panel.
+// Binney has no Plantlog poller and no equipment in the KB yet, so the LOTO
+// tile says so instead of showing an all-clear.
 import { Fragment, useMemo } from 'react';
 import { TvStyles, Tv2Styles, TvLayoutBadge, TvKioskProvider, TvKioskChrome } from '../tv/TvView';
 import { useMinuteTick } from '../../hooks/useTvLayout';
@@ -35,6 +38,8 @@ import {
   DAY_KEYS, DAY_LABELS, weekLetterFor, sundayOf, dayKeyOf, splitNames, shortNameIn, traineesFor, uniqueShortName,
   oncallAround, oncallOn, oncallWeekView, isoAddDays, type OncallSlotView,
 } from '../../lib/binneyRounds';
+import { heartbeatBoard, fmtReportTime, missingLabel, type HeartbeatReport } from '../../lib/bmsHeartbeatReport';
+import { useBinneyHeartbeatReports } from './hooks/useBinneyHeartbeat';
 import { useBinneySiteId } from './hooks/useBinneySiteId';
 import { useBinneyClusterIndex, type ClusterIndex, type ClusterPerson } from './hooks/useBinneyClusterIndex';
 import { useBinneyPmRows, useBinneyWoRows, useBinneyLaborDaily, useBinneyPmCloses, useBinneySnapshotAges } from './hooks/useBinneySnapshots';
@@ -82,6 +87,7 @@ function BinneyTvInner() {
   const weatherQ = useWeather();
   const focusQ = useActiveFocusItems();
   const siteQ = useBinneySiteId();
+  const hbQ = useBinneyHeartbeatReports();
 
   const engineers = useMemo(
     () => idx.people.filter((p) => p.role === 'engineer' && !p.is_manager),
@@ -106,7 +112,7 @@ function BinneyTvInner() {
     status: (
       <div className="tv2-col" key="status">
         <ClustersTile dedicated={dedicatedQ.data ?? []} pto={pto} idx={idx} now={now} loading={idx.loading} />
-        <PlaceholderTile title="Heartbeats · Plantlog" line="Placeholder · no BMS heartbeat or Plantlog feed for Binney St yet" />
+        <HeartbeatTile reports={hbQ.data ?? []} now={now} loading={hbQ.isLoading} />
         <PlaceholderTile title="LOTO" line="Placeholder · no Binney St equipment in the building KB yet" />
       </div>
     ),
@@ -397,6 +403,54 @@ function PlaceholderTile({ title, line }: { title: string; line: string }) {
     <section className="tv-panel tv2-fit btv-ph" style={{ borderTopColor: '#475569' }}>
       <h2 className="tv-panel-title">{title}</h2>
       <p>{line}</p>
+    </section>
+  );
+}
+
+// ── BMS heartbeats: the daily report email, as a board (user 2026-12-10) ──
+
+/** The latest "Daily Heartbeat Report", wall version (user 2026-12-10: "only
+ *  show when buildings are not receiving heart beat. flash red, title with
+ *  last time to check"): the title row carries the time of the last check,
+ *  the body lists ONLY the buildings whose heartbeat is missing, each a red
+ *  flashing row with the report it went missing in. Nothing missing = one
+ *  quiet line. A report past its tolerance is called out in amber —
+ *  yesterday's check is not today's all-clear. The full list of buildings is
+ *  on the manager page (BinneyHeartbeatPanel). */
+function HeartbeatTile({ reports, now, loading }: { reports: HeartbeatReport[]; now: Date; loading: boolean }) {
+  const board = useMemo(() => heartbeatBoard(reports, now), [reports, now]);
+  if (!board.report) {
+    return <PlaceholderTile title="BMS heartbeats" line={loading ? 'Loading…' : 'Waiting for the first Daily Heartbeat Report email'} />;
+  }
+  const missing = board.rows.filter((r) => !r.ok);
+  const tone = missing.length > 0 ? 'bad' : board.stale ? 'old' : 'ok';
+  const days = Math.floor((board.hoursSince ?? 0) / 24);
+  return (
+    <section className={`tv-panel tv2-fit btv-hb btv-hb-${tone}`} style={{ borderTopColor: tone === 'ok' ? '#34d399' : tone === 'bad' ? '#ef4444' : '#fbbf24' }}>
+      <div className="tv-panel-titlerow">
+        <h2 className="tv-panel-title">BMS heartbeats</h2>
+        <div className="tv-panel-meta">last check <b>{fmtReportTime(board.report.report_at_utc)}</b></div>
+      </div>
+      <div className="tv-panel-body">
+        {board.stale && (
+          <p className="btv-hb-stale">No new report · last check is {days >= 1 ? `${days}d` : `${Math.round(board.hoursSince ?? 0)}h`} old</p>
+        )}
+        {missing.length === 0 ? (
+          <p className="btv-hb-allok">All {board.total} buildings online</p>
+        ) : (
+          <>
+            <p className="btv-hb-count">{missing.length} of {board.total} not receiving heartbeat</p>
+            <ul className="btv-hb-list">
+              {missing.map((r) => (
+                <li key={r.property}>
+                  <span className="btv-hb-name">{r.property}</span>
+                  <span className="btv-hb-since">{missingLabel(r, board)}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
     </section>
   );
 }
@@ -801,6 +855,22 @@ function BinneyTvStyles() {
       .btv-ph { padding-top: 0.35vw !important; padding-bottom: 0.4vw !important; }
       .btv-ph .tv-panel-title { font-size: 0.82vw; color: #94a3b8; }
       .btv-ph p { margin: 0.1vw 0 0; color: #64748b; font-size: 0.72vw; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+      /* BMS heartbeats: only the buildings with no heartbeat, red and flashing;
+         a single quiet line when every building is online. */
+      /* One building per row, full width: a name is never clipped (user: no clipped names). */
+      .btv-hb .tv-panel-title { white-space: nowrap; }
+      .btv-hb .tv-panel-meta { letter-spacing: 0.06em; white-space: nowrap; }
+      .btv-hb .tv-panel-meta b { color: #e2e8f0; }
+      .btv-hb-allok { margin: 0; font-size: 0.86vw; font-weight: 700; color: #34d399; }
+      .btv-hb-old .btv-hb-allok { color: #94a3b8; }
+      .btv-hb-stale { margin: 0 0 0.25vw; font-size: 0.78vw; font-weight: 700; color: #fcd34d; }
+      .btv-hb-count { margin: 0 0 0.3vw; font-size: 0.86vw; font-weight: 800; color: #fca5a5; }
+      .btv-hb-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.22vw; }
+      .btv-hb-list li { display: flex; align-items: baseline; gap: 0.35vw; min-width: 0; padding: 0.14vw 0.45vw; border-radius: 4px; font-size: 1.0vw; font-weight: 800; color: #fff; background: #dc2626; animation: btv-hb-flash 1.6s ease-in-out infinite; }
+      .btv-hb-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .btv-hb-since { margin-left: auto; flex: 0 0 auto; font-size: 0.66vw; font-weight: 700; color: #fee2e2; white-space: nowrap; }
+      @keyframes btv-hb-flash { 0%, 100% { background: #dc2626; } 50% { background: #7f1d1d; } }
 
       /* Clusters: East | West, the engineers then the floaters of each. */
       .btv-cl-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; align-content: start; }
