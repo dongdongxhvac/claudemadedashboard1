@@ -7,7 +7,7 @@
 // first with the report they went missing in, and an old report flagged
 // instead of read as an all-clear.
 import { useMemo } from 'react';
-import { heartbeatBoard, fmtReportTime, missingLabel } from '../../lib/bmsHeartbeatReport';
+import { heartbeatBoard, fmtReportWhen, missingLabel } from '../../lib/bmsHeartbeatReport';
 import { useBinneyHeartbeatReports } from './hooks/useBinneyHeartbeat';
 
 export function BinneyHeartbeatPanel() {
@@ -16,7 +16,7 @@ export function BinneyHeartbeatPanel() {
   const board = useMemo(() => heartbeatBoard(q.data ?? [], new Date()), [q.data, q.dataUpdatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const tone = !board.report ? 'var(--color-border)' : board.stale ? 'var(--color-warn)' : board.missing > 0 ? 'var(--color-danger)' : 'var(--color-ok)';
-  const days = Math.floor((board.hoursSince ?? 0) / 24);
+  const when = board.report ? fmtReportWhen(board.report.report_at_utc, new Date()) : '';
 
   return (
     <section className="t-card" style={{ padding: '1rem 1.25rem', borderTop: `3px solid ${tone}` }}>
@@ -31,14 +31,14 @@ export function BinneyHeartbeatPanel() {
               <span className="t-small t-muted">{board.online} / {board.total} online</span>
               {board.stale && (
                 <span className="t-small" style={{ fontWeight: 600, color: 'var(--color-warn)' }}>
-                  no new report · {days >= 1 ? `${days}d` : `${Math.round(board.hoursSince ?? 0)}h`} old
+                  no new report · status is from {when}
                 </span>
               )}
             </>
           )}
         </div>
         {board.report && (
-          <span className="t-small t-muted">daily report <b className="t-text">{fmtReportTime(board.report.report_at_utc)}</b></span>
+          <span className="t-small t-muted">last check <b className="t-text">{when}</b></span>
         )}
       </div>
 

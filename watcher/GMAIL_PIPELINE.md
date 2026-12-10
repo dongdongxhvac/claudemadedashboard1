@@ -125,7 +125,7 @@ into `bms_heartbeat_reports` (migration 0173): `results` =
 A property with no X in either column counts as missing.
 
 The app side is `web/src/lib/bmsHeartbeatReport.ts` (latest report,
-"missing since", stale after 28 h — the report comes 7 days a week, unlike §09's Mon–Fri heartbeats). The
+"missing since", stale after 25 h — the report comes 7 days a week at about 2:34 PM, unlike §09's Mon–Fri heartbeats). The
 Binney wall tile lists **only** the buildings with no heartbeat, flashing
 red, with the last check time in the title row; the manager page's
 "BMS heartbeats" panel lists every building.

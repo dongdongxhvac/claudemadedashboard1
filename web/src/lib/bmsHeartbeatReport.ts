@@ -13,9 +13,13 @@
 //    reports), so the wall can say "since 12/7".
 //  - A report that is too old is not an all-clear: `stale` is true and the
 //    surfaces say so. Binney's report comes every day, weekends included
-//    (user 2026-12-10: "binney is 7 days a week"), so the tolerance is a flat
-//    REPORT_STALE_HOURS — a day plus slack for a late flow run. UPark's
-//    per-BMS heartbeats are Mon–Fri and keep their own weekday-aware rule.
+//    (user 2026-12-10: "binney is 7 days a week"), at about the same time
+//    (2:34 PM), so the tolerance is a flat REPORT_STALE_HOURS: a day plus one
+//    hour for a late flow run — by mid-afternoon a missing report shows.
+//    UPark's per-BMS heartbeats are Mon–Fri and keep their own rule.
+//  - The time of the check is always written with its day in words —
+//    "today 2:34 PM" / "yesterday 2:34 PM" (user 2026-12-10: "how to tell if
+//    the status from yesterday email or today's email") — never a bare date.
 
 export type HeartbeatResult = { property: string; ok: boolean };
 
@@ -52,9 +56,10 @@ export type HeartbeatBoard = {
 /** Reports to keep on hand for the "missing since" walk. */
 export const HEARTBEAT_HISTORY = 21;
 
-/** A report is due every day of the week; past this many hours the newest
- *  one is stale. */
-export const REPORT_STALE_HOURS = 28;
+/** A report is due every day of the week at about the same time; past this
+ *  many hours the newest one is stale (yesterday's 2:34 PM report → flagged
+ *  from 3:34 PM today). */
+export const REPORT_STALE_HOURS = 25;
 
 /** True when the newest report is older than the tolerance. */
 export function isReportStale(hoursSince: number): boolean {
@@ -106,6 +111,18 @@ export function fmtReportTime(iso: string): string {
   return new Date(iso).toLocaleString('en-US', {
     timeZone: 'America/New_York', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit',
   }).replace(',', '');
+}
+
+const etDay = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+
+/** "today 2:34 PM" / "yesterday 2:34 PM" / "12/7 2:34 PM" — the report's
+ *  time with its day said in words, Eastern time. */
+export function fmtReportWhen(iso: string, now: Date): string {
+  const at = new Date(iso);
+  const days = Math.round((Date.parse(etDay(now)) - Date.parse(etDay(at))) / 86_400_000);
+  if (days !== 0 && days !== 1) return fmtReportTime(iso);
+  const time = at.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
+  return `${days === 0 ? 'today' : 'yesterday'} ${time}`;
 }
 
 /** "12/7" in Eastern time. */

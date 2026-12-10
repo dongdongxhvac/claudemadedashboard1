@@ -38,7 +38,7 @@ import {
   DAY_KEYS, DAY_LABELS, weekLetterFor, sundayOf, dayKeyOf, splitNames, shortNameIn, traineesFor, uniqueShortName,
   oncallAround, oncallOn, oncallWeekView, isoAddDays, type OncallSlotView,
 } from '../../lib/binneyRounds';
-import { heartbeatBoard, fmtReportTime, missingLabel, type HeartbeatReport } from '../../lib/bmsHeartbeatReport';
+import { heartbeatBoard, fmtReportWhen, missingLabel, type HeartbeatReport } from '../../lib/bmsHeartbeatReport';
 import { useBinneyHeartbeatReports } from './hooks/useBinneyHeartbeat';
 import { useBinneySiteId } from './hooks/useBinneySiteId';
 import { useBinneyClusterIndex, type ClusterIndex, type ClusterPerson } from './hooks/useBinneyClusterIndex';
@@ -414,9 +414,11 @@ function PlaceholderTile({ title, line }: { title: string; line: string }) {
  *  last time to check"): the title row carries the time of the last check,
  *  the body lists ONLY the buildings whose heartbeat is missing, each a red
  *  flashing row with the report it went missing in. Nothing missing = one
- *  quiet line. A report past its tolerance is called out in amber —
- *  yesterday's check is not today's all-clear. The full list of buildings is
- *  on the manager page (BinneyHeartbeatPanel). */
+ *  quiet line. The check's day is said in words ("today 2:34 PM" /
+ *  "yesterday 2:34 PM"), and a report past its tolerance is called out in
+ *  amber with the day it is from — yesterday's check is not today's
+ *  all-clear. The full list of buildings is on the manager page
+ *  (BinneyHeartbeatPanel). */
 function HeartbeatTile({ reports, now, loading }: { reports: HeartbeatReport[]; now: Date; loading: boolean }) {
   const board = useMemo(() => heartbeatBoard(reports, now), [reports, now]);
   if (!board.report) {
@@ -424,16 +426,16 @@ function HeartbeatTile({ reports, now, loading }: { reports: HeartbeatReport[]; 
   }
   const missing = board.rows.filter((r) => !r.ok);
   const tone = missing.length > 0 ? 'bad' : board.stale ? 'old' : 'ok';
-  const days = Math.floor((board.hoursSince ?? 0) / 24);
+  const when = fmtReportWhen(board.report.report_at_utc, now);
   return (
     <section className={`tv-panel tv2-fit btv-hb btv-hb-${tone}`} style={{ borderTopColor: tone === 'ok' ? '#34d399' : tone === 'bad' ? '#ef4444' : '#fbbf24' }}>
       <div className="tv-panel-titlerow">
         <h2 className="tv-panel-title">BMS heartbeats</h2>
-        <div className="tv-panel-meta">last check <b>{fmtReportTime(board.report.report_at_utc)}</b></div>
+        <div className="tv-panel-meta">as of <b>{when}</b></div>
       </div>
       <div className="tv-panel-body">
         {board.stale && (
-          <p className="btv-hb-stale">No new report · last check is {days >= 1 ? `${days}d` : `${Math.round(board.hoursSince ?? 0)}h`} old</p>
+          <p className="btv-hb-stale">No new report · status is from {when}</p>
         )}
         {missing.length === 0 ? (
           <p className="btv-hb-allok">All {board.total} buildings online</p>
@@ -860,7 +862,7 @@ function BinneyTvStyles() {
          a single quiet line when every building is online. */
       /* One building per row, full width: a name is never clipped (user: no clipped names). */
       .btv-hb .tv-panel-title { white-space: nowrap; }
-      .btv-hb .tv-panel-meta { letter-spacing: 0.06em; white-space: nowrap; }
+      .btv-hb .tv-panel-meta { letter-spacing: 0.02em; white-space: nowrap; }
       .btv-hb .tv-panel-meta b { color: #e2e8f0; }
       .btv-hb-allok { margin: 0; font-size: 0.86vw; font-weight: 700; color: #34d399; }
       .btv-hb-old .btv-hb-allok { color: #94a3b8; }
