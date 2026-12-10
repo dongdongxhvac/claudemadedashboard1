@@ -63,6 +63,7 @@ sys.path.insert(0, str(HERE))
 
 from supabase_client import get_client  # noqa: E402
 from bms_heartbeat_report import parse_report as _parse_hb_report  # noqa: E402
+from bms_heartbeat_alert import run_heartbeat_alerts  # noqa: E402
 
 UTC = ZoneInfo("UTC")
 SITE_TZ = ZoneInfo("America/New_York")  # UPark is east coast — alarm timestamps in subject are local time
@@ -1112,6 +1113,16 @@ def main() -> int:
         added=alarm_added + hb_added + pa_added + rep_added,
         err=None,
     )
+    # Binney heartbeat alert emails (buildings with no heartbeat / no report
+    # for 24.5 h). After the writes, so it judges what is in the table now;
+    # never allowed to fail the poll. Not reached when the IMAP or DB stage
+    # failed above — a mailbox we could not read is not "no report".
+    if rep_label or rep_subject:
+        try:
+            run_heartbeat_alerts(client)
+        except Exception as e:
+            print(f"WARN: heartbeat alert check failed: {e}", file=sys.stderr)
+
     print(f"[ok] alarms: seen={alarm_seen} new={alarm_added}  "
           f"heartbeats: seen={hb_seen} new={hb_added}  "
           f"pa_heartbeats: seen={pa_seen} new={pa_added}  "

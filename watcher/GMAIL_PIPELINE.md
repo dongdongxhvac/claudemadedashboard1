@@ -125,10 +125,23 @@ into `bms_heartbeat_reports` (migration 0173): `results` =
 A property with no X in either column counts as missing.
 
 The app side is `web/src/lib/bmsHeartbeatReport.ts` (latest report,
-"missing since", stale after 25 h — the report comes 7 days a week at about 2:34 PM, unlike §09's Mon–Fri heartbeats). The
+"missing since", stale after 24.5 h — the report comes 7 days a week at about 2:34 PM, unlike §09's Mon–Fri heartbeats). The
 Binney wall tile lists **only** the buildings with no heartbeat, flashing
 red, with the last check time in the title row; the manager page's
 "BMS heartbeats" panel lists every building.
+
+**Alert emails** (`bms_heartbeat_alert.py`, run at the end of every poll,
+to the same recipient as the Plantlog alerts, sent from `GMAIL_USER`):
+
+- *missing* — the latest report lists buildings with no heartbeat: one email
+  per report, each building with the report it went missing in.
+- *late* — no report 24.5 h after the last one (`LATE_HOURS`, env
+  `BINNEY_HB_LATE_HOURS`): one email, then a reminder every 24 h until a
+  report arrives. The dashboard goes amber at the same 24.5 h.
+
+Each email is sent once: `bms_heartbeat_alerts` (0174) is the claim and the
+log. `python bms_heartbeat_alert.py` runs the self-test and sends nothing.
+Running the poller by hand CAN send a real alert if one is due.
 
 ---
 

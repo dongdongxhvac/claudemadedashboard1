@@ -14,8 +14,10 @@
 //  - A report that is too old is not an all-clear: `stale` is true and the
 //    surfaces say so. Binney's report comes every day, weekends included
 //    (user 2026-12-10: "binney is 7 days a week"), at about the same time
-//    (2:34 PM), so the tolerance is a flat REPORT_STALE_HOURS: a day plus one
-//    hour for a late flow run — by mid-afternoon a missing report shows.
+//    (2:34 PM), so the tolerance is a flat REPORT_STALE_HOURS: 24.5 h after
+//    the last report (user 2026-12-10: "make it 24.5hrs after the last one").
+//    The poller emails an alert at the same 24.5 h (watcher/
+//    bms_heartbeat_alert.py, LATE_HOURS) — keep the two numbers together.
 //    UPark's per-BMS heartbeats are Mon–Fri and keep their own rule.
 //  - The time of the check is always written with its day in words —
 //    "today 2:34 PM" / "yesterday 2:34 PM" (user 2026-12-10: "how to tell if
@@ -58,8 +60,8 @@ export const HEARTBEAT_HISTORY = 21;
 
 /** A report is due every day of the week at about the same time; past this
  *  many hours the newest one is stale (yesterday's 2:34 PM report → flagged
- *  from 3:34 PM today). */
-export const REPORT_STALE_HOURS = 25;
+ *  from 3:04 PM today). Same number as the alert email's LATE_HOURS. */
+export const REPORT_STALE_HOURS = 24.5;
 
 /** True when the newest report is older than the tolerance. */
 export function isReportStale(hoursSince: number): boolean {
