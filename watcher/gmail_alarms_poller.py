@@ -929,6 +929,13 @@ def main() -> int:
     pa_label = os.environ.get("GMAIL_PA_HEARTBEAT_LABEL", "").strip()
     # Binney St: the daily "Heartbeat Report" summary email (one table, all BMS).
     rep_label = os.environ.get("GMAIL_BINNEY_HB_REPORT_LABEL", "").strip()
+    # The report can live in Binney's own Gmail account (the one the Binney
+    # PTO emails are sent from) instead of the main mailbox: set both of these
+    # and the label is read there, over a second IMAP login. Unset = the label
+    # is looked for in the main mailbox.
+    rep_user = os.environ.get("GMAIL_BINNEY_USER", "").strip()
+    rep_pw = os.environ.get("GMAIL_BINNEY_APP_PASSWORD", "").replace(" ", "")
+    rep_own_mailbox = bool(rep_label and rep_user and rep_pw)
     if not (user and pw and alarm_labels):
         print("ERROR: GMAIL_USER / GMAIL_APP_PASSWORD / at least one alarm label must be set in watcher/.env",
               file=sys.stderr)
@@ -940,7 +947,8 @@ def main() -> int:
         print(f"  alarm label:     {l!r}")
     print(f"  heartbeat label: {hb_label!r}" if hb_label else "  heartbeat label: (unset — skipping)")
     print(f"  PA heartbeat:    {pa_label!r}" if pa_label else "  PA heartbeat:    (unset — skipping)")
-    print(f"  Binney report:   {rep_label!r}" if rep_label else "  Binney report:   (unset — skipping)")
+    print(f"  Binney report:   {rep_label!r} in {'the Binney mailbox' if rep_own_mailbox else 'the main mailbox'}"
+          if rep_label else "  Binney report:   (unset — skipping)")
     print("  step: connecting Supabase…")
     client = get_client()
     print("  step: connecting IMAP…")
@@ -995,7 +1003,7 @@ def main() -> int:
         if pa_label:
             M, (pa_seen, pa_rows) = _drain_with_reconnect(M, pa_label, _process_pa_heartbeat)
             print(f"  [{pa_label}] {pa_seen} msgs, {len(pa_rows)} processed")
-        if rep_label:
+        if rep_label and not rep_own_mailbox:
             M, (rep_seen, rep_rows) = _drain_with_reconnect(M, rep_label, _process_hb_report)
             print(f"  [{rep_label}] {rep_seen} msgs, {len(rep_rows)} reports")
         try:
@@ -1010,6 +1018,22 @@ def main() -> int:
         print(f"ERROR (imap stage): {e}", file=sys.stderr)
         _update_state(status="error", err=str(e)[:1000], seen=alarm_seen + hb_seen)
         return 1
+
+    # Binney's own mailbox: a separate login. A failure here (bad app password,
+    # label not created yet) is logged and skipped — it must never cost the
+    # UPark alarms and heartbeats read above.
+    if rep_own_mailbox:
+        try:
+            MB = imaplib.IMAP4_SSL(IMAP_HOST, IMAP_PORT, timeout=60)
+            try:
+                MB.login(rep_user, rep_pw)
+                rep_seen, rep_rows = _drain_label(MB, rep_label, _process_hb_report)
+                print(f"  [{rep_label}] {rep_seen} msgs, {len(rep_rows)} reports (Binney mailbox)")
+            finally:
+                try: MB.logout()
+                except Exception: pass
+        except Exception as e:
+            print(f"  WARN: Binney mailbox skipped: {e}", file=sys.stderr)
 
     # Write each batch under its own try so a Supabase blip on one doesn't
     # eat the other's data.

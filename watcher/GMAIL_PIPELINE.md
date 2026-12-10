@@ -96,14 +96,25 @@ there reads all of them and sends **one summary email a day** —
 *Heartbeat Received* or *Missing Heartbeat*, under the sentence "Here are the
 daily Heartbeat Monitoring results for 12/9/2026 2:34 PM."
 
-To feed the dashboard that email has to reach the pollers' Gmail account
-(the flow adds the address as a recipient, or a second flow forwards it —
-a `FW:` copy parses the same). Then:
+The Power Automate flow "Binney BMS Heart Beat forward to gmail" (a copy of
+the BMS4 test-alarm forwarder; trigger folder `Binney BMS Heart Beat`, filled
+by an Outlook rule) forwards it to **`bmrbinney301@gmail.com`** — Binney's
+own Gmail account, the one the Binney PTO emails are sent from — not to the
+UPark mailbox. A `FW:` copy parses the same as the original. Then:
 
-1. Gmail filter `subject:("Daily Heartbeat Report" Binney)` → label
-   `Binney BMS Heart Beat Report` (skip the inbox).
-2. On the VM: `GMAIL_BINNEY_HB_REPORT_LABEL=Binney BMS Heart Beat Report`
-   in `/opt/dashboard/watcher/.env`, then `git pull`.
+1. In bmrbinney301's Gmail: IMAP on (Settings → Forwarding and POP/IMAP),
+   and a filter `subject:("Daily Heartbeat Report" Binney)` → label
+   `Binney BMS Heart Beat Report`.
+2. On the VM, in `/opt/dashboard/watcher/.env`, then `git pull`:
+
+       GMAIL_BINNEY_HB_REPORT_LABEL=Binney BMS Heart Beat Report
+       GMAIL_BINNEY_USER=bmrbinney301@gmail.com
+       GMAIL_BINNEY_APP_PASSWORD=<app password of that account>
+
+   With the two `GMAIL_BINNEY_*` lines the poller reads the label over a
+   second IMAP login; a failure there is logged ("Binney mailbox skipped")
+   and never stops the UPark labels. Without them the label is looked for
+   in the main mailbox (`GMAIL_USER`), for a flow that forwards there.
 
 `gmail_alarms_poller.py` → `_process_hb_report()` hands the email to
 [`bms_heartbeat_report.py`](./bms_heartbeat_report.py) (pure parser,
