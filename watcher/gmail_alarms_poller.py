@@ -844,9 +844,12 @@ def _drain_label(
     M: imaplib.IMAP4_SSL,
     label: str,
     process_fn,
+    subject: str | None = None,
 ) -> tuple[int, list[dict]]:
     """SELECT + SEARCH SINCE + fetch every match, returning the rows produced
-    by process_fn(M, uid, label). Returns (uids_seen, rows).
+    by process_fn(M, uid, label). Returns (uids_seen, rows). With `subject`
+    the search also requires those words in the Subject — used to pick one
+    kind of email out of a whole folder that has no label of its own.
 
     Raises IMAPSessionWedged if a single fetch exceeds PER_UID_TIMEOUT_S —
     the caller must reconnect before draining the next label."""
@@ -860,7 +863,10 @@ def _drain_label(
     since = (datetime.now(UTC) - timedelta(days=LOOKBACK_DAYS)).strftime("%d-%b-%Y")
     t1 = _time.monotonic()
     print(f"    drain[{label}]: SEARCH SINCE {since}…")
-    typ, ids = M.search(None, f'(SINCE "{since}")')
+    criteria = f'SINCE "{since}"'
+    if subject:
+        criteria += ' SUBJECT "%s"' % re.sub(r'["\\\r\n]', " ", subject)
+    typ, ids = M.search(None, f"({criteria})")
     if typ != "OK":
         raise RuntimeError(f"SEARCH on {label!r} failed (typ={typ})")
     print(f"    drain[{label}]: SEARCH done in {_time.monotonic()-t1:.1f}s")
@@ -936,6 +942,11 @@ def main() -> int:
     rep_user = os.environ.get("GMAIL_BINNEY_USER", "").strip()
     rep_pw = os.environ.get("GMAIL_BINNEY_APP_PASSWORD", "").replace(" ", "")
     rep_own_mailbox = bool(rep_label and rep_user and rep_pw)
+    # No label set (the default): the report is found by its subject in the
+    # main mailbox — nothing to set up in Gmail, the flow only has to forward
+    # the report to GMAIL_USER. An empty GMAIL_BINNEY_HB_REPORT_SUBJECT turns
+    # that off.
+    rep_subject = os.environ.get("GMAIL_BINNEY_HB_REPORT_SUBJECT", "Daily Heartbeat Report").strip()
     if not (user and pw and alarm_labels):
         print("ERROR: GMAIL_USER / GMAIL_APP_PASSWORD / at least one alarm label must be set in watcher/.env",
               file=sys.stderr)
@@ -948,7 +959,8 @@ def main() -> int:
     print(f"  heartbeat label: {hb_label!r}" if hb_label else "  heartbeat label: (unset — skipping)")
     print(f"  PA heartbeat:    {pa_label!r}" if pa_label else "  PA heartbeat:    (unset — skipping)")
     print(f"  Binney report:   {rep_label!r} in {'the Binney mailbox' if rep_own_mailbox else 'the main mailbox'}"
-          if rep_label else "  Binney report:   (unset — skipping)")
+          if rep_label else f"  Binney report:   by subject {rep_subject!r} in the main mailbox"
+          if rep_subject else "  Binney report:   (off)")
     print("  step: connecting Supabase…")
     client = get_client()
     print("  step: connecting IMAP…")
@@ -967,7 +979,7 @@ def main() -> int:
         m.login(user, pw)
         return m
 
-    def _drain_with_reconnect(M, label, process_fn):
+    def _drain_with_reconnect(M, label, process_fn, subject=None):
         """Drain one label. If the session wedges on a bad UID, reconnect
         and return whatever we got (partial) — the bad UID gets retried on
         the next 5-min cycle and will hit the same timeout, then skip again.
@@ -977,7 +989,7 @@ def main() -> int:
         in Gmail yet; we treat as 0 messages and continue to the next label
         instead of crashing the whole run."""
         try:
-            return M, _drain_label(M, label, process_fn)
+            return M, _drain_label(M, label, process_fn, subject)
         except IMAPSessionWedged:
             try: M.logout()
             except Exception: pass
@@ -1006,6 +1018,16 @@ def main() -> int:
         if rep_label and not rep_own_mailbox:
             M, (rep_seen, rep_rows) = _drain_with_reconnect(M, rep_label, _process_hb_report)
             print(f"  [{rep_label}] {rep_seen} msgs, {len(rep_rows)} reports")
+        elif not rep_label and rep_subject:
+            # All Mail sees the report wherever Gmail filed it; a mailbox whose
+            # All Mail folder is hidden or named differently falls back to INBOX.
+            for folder in ("[Gmail]/All Mail", "INBOX"):
+                typ, _ = M.select(f'"{folder}"', readonly=True)
+                if typ != "OK":
+                    continue
+                M, (rep_seen, rep_rows) = _drain_with_reconnect(M, folder, _process_hb_report, rep_subject)
+                print(f"  [{folder} · subject {rep_subject!r}] {rep_seen} msgs, {len(rep_rows)} reports")
+                break
         try:
             M.close()
         except Exception:

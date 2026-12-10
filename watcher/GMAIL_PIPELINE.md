@@ -22,7 +22,7 @@ The canonical source for filter rules is
 | 5 | `from:jie.lao` AND `jll750mainbms@northeast-tech.com` | `UPark 730750 Alarms from power automa`**`tic`** ⚠ | `GMAIL_730750_ALARM_LABEL` | `northeasttech_730_750` | §10 |
 | 6 | `subject:(PA Heartbeat)` | `Power Automate Heartbeat` | `GMAIL_PA_HEARTBEAT_LABEL` | `power_automate_pa` | §09 PA-canary |
 
-| 7 | `subject:("Daily Heartbeat Report" Binney)` | `Binney BMS Heart Beat Report` | `GMAIL_BINNEY_HB_REPORT_LABEL` | — *(own table: `bms_heartbeat_reports`)* | Binney wall + Binney manager page |
+| 7 | *(no filter — found by subject `Daily Heartbeat Report`)* | *(none; All Mail)* | `GMAIL_BINNEY_HB_REPORT_SUBJECT` (default) | — *(own table: `bms_heartbeat_reports`)* | Binney wall + Binney manager page |
 
 ¹ Legacy variable name — kept for back-compat with the original Siemens-only
 deployment. Holds the Siemens label, not a generic "alarms" label.
@@ -98,23 +98,24 @@ daily Heartbeat Monitoring results for 12/9/2026 2:34 PM."
 
 The Power Automate flow "Binney BMS Heart Beat forward to gmail" (a copy of
 the BMS4 test-alarm forwarder; trigger folder `Binney BMS Heart Beat`, filled
-by an Outlook rule) forwards it to **`bmrbinney301@gmail.com`** — Binney's
-own Gmail account, the one the Binney PTO emails are sent from — not to the
-UPark mailbox. A `FW:` copy parses the same as the original. Then:
+by an Outlook rule) forwards it to the pollers' mailbox, `GMAIL_USER`
+(`bmrupark55@gmail.com`). A `FW:` copy parses the same as the original.
 
-1. In bmrbinney301's Gmail: IMAP on (Settings → Forwarding and POP/IMAP),
-   and a filter `subject:("Daily Heartbeat Report" Binney)` → label
-   `Binney BMS Heart Beat Report`.
-2. On the VM, in `/opt/dashboard/watcher/.env`, then `git pull`:
+**Nothing else to set up.** With no label configured the poller searches
+that mailbox's All Mail (INBOX as a fallback) for the subject
+`Daily Heartbeat Report` (env `GMAIL_BINNEY_HB_REPORT_SUBJECT`; empty = off)
+within the usual look-back — no Gmail filter, no label, no extra password.
 
-       GMAIL_BINNEY_HB_REPORT_LABEL=Binney BMS Heart Beat Report
-       GMAIL_BINNEY_USER=bmrbinney301@gmail.com
-       GMAIL_BINNEY_APP_PASSWORD=<app password of that account>
+Two optional variants, both by env on the VM (`/opt/dashboard/watcher/.env`):
 
-   With the two `GMAIL_BINNEY_*` lines the poller reads the label over a
-   second IMAP login; a failure there is logged ("Binney mailbox skipped")
-   and never stops the UPark labels. Without them the label is looked for
-   in the main mailbox (`GMAIL_USER`), for a flow that forwards there.
+- `GMAIL_BINNEY_HB_REPORT_LABEL=<label>` — read a Gmail label instead of
+  searching by subject.
+- plus `GMAIL_BINNEY_USER` / `GMAIL_BINNEY_APP_PASSWORD` — read that label
+  from Binney's own Gmail account (`bmrbinney301@gmail.com`, the Binney PTO
+  sender) over a second IMAP login; a failure there is logged ("Binney
+  mailbox skipped") and never stops the UPark labels. Not in use: nobody has
+  that account's password at hand, and **resetting it would revoke the app
+  password the Binney PTO emails are sent with**.
 
 `gmail_alarms_poller.py` → `_process_hb_report()` hands the email to
 [`bms_heartbeat_report.py`](./bms_heartbeat_report.py) (pure parser,
