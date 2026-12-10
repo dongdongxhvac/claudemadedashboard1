@@ -311,14 +311,15 @@ function WorkloadTile({ pmRows, woRows, people, pmAge, now }: {
       <div className="tv-panel-body tv-wp-body">
         <div className="tv-wp-workload">
           <div className="tv-workload-top">
-            {/* The two numbers the user asked for (2026-12-09): open PMs past
-                their due date, and open PMs due today through 30 days out. */}
+            {/* The two numbers the user asked for (2026-12-09): open PMs due
+                today through 30 days out, then open PMs past their due date
+                (that order: user 2026-12-10). */}
             <div className="btv-wl-stats">
-              <div className={`btv-wl-stat${data.overdue > 0 ? ' btv-wl-over' : ''}`}>
-                <b>{data.overdue}</b><span>PMs overdue</span>
-              </div>
               <div className="btv-wl-stat">
                 <b>{data.due}</b><span>PMs due in {WORKLOAD_AHEAD_DAYS} days</span>
+              </div>
+              <div className={`btv-wl-stat${data.overdue > 0 ? ' btv-wl-over' : ''}`}>
+                <b>{data.overdue}</b><span>PMs overdue</span>
               </div>
             </div>
             <div className="tv-workload-section-label">By engineer · overdue + next {WORKLOAD_AHEAD_DAYS} days · <span className="btv-wl-late">overdue</span></div>
@@ -329,7 +330,10 @@ function WorkloadTile({ pmRows, woRows, people, pmAge, now }: {
                 {data.cards.map((c) => (
                   <li key={c.name}>
                     <span className="tv-today-count">{c.count}</span>
-                    <span className="tv-today-name">{shortNameIn(c.name, roster)}</span>
+                    {/* "Unassigned" never fits beside a 3-digit count and the overdue pill. */}
+                    {c.name === 'Unassigned'
+                      ? <span className="tv-today-name btv-wl-none" title="Unassigned">No one</span>
+                      : <span className="tv-today-name">{shortNameIn(c.name, roster)}</span>}
                     {c.overdue > 0 && <span className="tv-today-over btv-wl-late" title="overdue">{c.overdue}</span>}
                   </li>
                 ))}
@@ -832,13 +836,17 @@ function BinneyTvStyles() {
       .btv-crew .tv-crew-2col { margin-top: 0.3vw; column-gap: 1.2vw; }
       .btv-crew .tv-crew-col { align-content: start; }
 
-      /* Workload: up to 24 names — a 3-column grid of chips, the stale-WO strip pinned under it. */
+      /* Workload: 25+ names (engineers, the managers, Unassigned) — a 3-column grid of
+         compact chips so nine rows fit, the stale-WO strip pinned under it. Counts are
+         white (user 2026-12-10); only the overdue pill is coloured. */
       .btv-work .tv-wp-workload { flex: 1 1 auto; overflow: hidden; }
       .btv-work .tv-wo-stale-strip { flex: 0 0 auto; }
-      .btv-work .tv-today-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.28vw; margin-top: 0.2vw; }
-      .btv-work .tv-today-list li { display: flex; font-size: 0.8vw; padding: 0.08vw 0.4vw; overflow: hidden; }
+      .btv-work .tv-today-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.2vw 0.28vw; margin-top: 0.2vw; }
+      .btv-work .tv-today-list li { display: flex; font-size: 0.78vw; line-height: 1.25; padding: 0.04vw 0.4vw; overflow: hidden; }
+      .btv-work .tv-today-count { color: #f8fafc; font-size: 0.9vw; }
       .btv-work .tv-today-name { overflow: hidden; text-overflow: ellipsis; }
-      .btv-work .tv-today-over { margin-left: auto; font-size: 0.7vw; flex: 0 0 auto; }
+      .btv-work .btv-wl-none { font-style: italic; color: #94a3b8; }
+      .btv-work .tv-today-over { margin-left: auto; font-size: 0.66vw; flex: 0 0 auto; }
 
       /* Placeholders: a title and one line, nothing more. */
       .btv-ph { padding-top: 0.35vw !important; padding-bottom: 0.4vw !important; }
@@ -872,7 +880,7 @@ function BinneyTvStyles() {
       .btv-cl-person .btv-cl-part { color: #fbbf24; font-weight: 700; }
 
       /* Workload headline: PMs overdue · PMs due in 30 days. */
-      .btv-wl-stats { display: grid; grid-template-columns: auto 1fr; gap: 0.5vw; margin-bottom: 0.45vw; }
+      .btv-wl-stats { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 0.5vw; margin-bottom: 0.4vw; }
       .btv-wl-stat { display: flex; align-items: baseline; gap: 0.5vw; padding: 0.15vw 0.6vw; border-radius: 4px; background: rgba(148, 163, 184, 0.08); border-left: 3px solid #475569; }
       .btv-wl-stat b { font-size: 2.0vw; line-height: 1.15; font-weight: 800; color: #f8fafc; font-variant-numeric: tabular-nums; }
       .btv-wl-stat span { font-size: 0.7vw; text-transform: uppercase; letter-spacing: 0.06em; color: #94a3b8; white-space: nowrap; }
