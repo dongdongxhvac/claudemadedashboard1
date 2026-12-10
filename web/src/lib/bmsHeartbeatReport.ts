@@ -53,6 +53,11 @@ export type HeartbeatBoard = {
   online: number;
   hoursSince: number | null;
   stale: boolean;
+  /** The latest report is from today (Eastern). False = the status on screen
+   *  is yesterday's or older, and the surfaces must not look like a fresh
+   *  all-clear (user 2026-12-10: "green is too green so the date might be
+   *  overlooked"). */
+  fromToday: boolean;
 };
 
 /** Reports to keep on hand for the "missing since" walk. */
@@ -69,6 +74,8 @@ export function isReportStale(hoursSince: number): boolean {
 }
 
 const keyOf = (property: string) => property.trim().toLowerCase();
+/** "2026-12-09" — the Eastern calendar day of an instant. */
+const etDay = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 
 export function heartbeatBoard(reports: HeartbeatReport[], now: Date): HeartbeatBoard {
   // Newest first; a forwarded copy of the same report (same report time) counts once.
@@ -82,7 +89,7 @@ export function heartbeatBoard(reports: HeartbeatReport[], now: Date): Heartbeat
       return true;
     });
   const report = sorted[0] ?? null;
-  if (!report) return { report: null, rows: [], total: 0, missing: 0, online: 0, hoursSince: null, stale: false };
+  if (!report) return { report: null, rows: [], total: 0, missing: 0, online: 0, hoursSince: null, stale: false, fromToday: false };
 
   const okIn = sorted.map((r) => new Map(r.results.map((x) => [keyOf(x.property), x.ok])));
   const rows: HeartbeatRow[] = report.results.map((x) => {
@@ -105,6 +112,7 @@ export function heartbeatBoard(reports: HeartbeatReport[], now: Date): Heartbeat
   return {
     report, rows, total: rows.length, missing, online: rows.length - missing,
     hoursSince, stale: isReportStale(hoursSince),
+    fromToday: etDay(new Date(report.report_at_utc)) === etDay(now),
   };
 }
 
@@ -114,8 +122,6 @@ export function fmtReportTime(iso: string): string {
     timeZone: 'America/New_York', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit',
   }).replace(',', '');
 }
-
-const etDay = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 
 /** "today 2:34 PM" / "yesterday 2:34 PM" / "12/7 2:34 PM" — the report's
  *  time with its day said in words, Eastern time. */
@@ -138,4 +144,88 @@ export function missingLabel(row: HeartbeatRow, board: HeartbeatBoard): string {
   if (row.ok || !row.missingSince || !board.report) return '';
   if (row.missingReports <= 1) return '';
   return `${row.missingAllHistory ? 'since before' : 'since'} ${fmtReportDay(row.missingSince)}`;
+}
+
+// ── The log: which building had no heartbeat, and how often ───────────────
+//
+// User 2026-12-10: "keep the log so we can look back to see which building
+// and how often is no heart beat". Every report stays in
+// bms_heartbeat_reports (nothing prunes it); this turns a stretch of them
+// into one row per building with a cell per day.
+
+/** ok = heartbeat received · missing = no heartbeat · none = no report that
+ *  day · absent = a report came but did not list this building. */
+export type HistoryCell = 'ok' | 'missing' | 'none' | 'absent';
+
+export type HistoryRow = {
+  property: string;
+  cells: HistoryCell[];
+  /** Reports (days) with no heartbeat from this building. */
+  missed: number;
+  /** Reports that listed this building at all. */
+  listed: number;
+  /** Eastern day ("2026-12-09") of the latest miss, or null. */
+  lastMissed: string | null;
+};
+
+export type HeartbeatHistory = {
+  /** Eastern days, oldest first, ending today. Starts at the first report we
+   *  hold inside the window, so days before the log began are not "no report". */
+  days: string[];
+  /** Days in `days` that have a report. */
+  reportDays: number;
+  /** Most missed first, then the latest report's order. */
+  rows: HistoryRow[];
+};
+
+function addDaysIso(iso: string, n: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+
+export function heartbeatHistory(reports: HeartbeatReport[], windowDays: number, now: Date): HeartbeatHistory {
+  const today = etDay(now);
+  const first = addDaysIso(today, -(windowDays - 1));
+  // One report per Eastern day: the latest of that day wins.
+  const byDay = new Map<string, HeartbeatReport>();
+  for (const r of [...reports].sort((a, b) => a.report_at_utc.localeCompare(b.report_at_utc))) {
+    const day = etDay(new Date(r.report_at_utc));
+    if (day >= first && day <= today) byDay.set(day, r);
+  }
+  if (byDay.size === 0) return { days: [], reportDays: 0, rows: [] };
+
+  const start = [...byDay.keys()].sort()[0];
+  const days: string[] = [];
+  for (let d = start; d <= today; d = addDaysIso(d, 1)) days.push(d);
+
+  // Buildings in the order of the newest report, then any that only older reports list.
+  const names = new Map<string, string>();
+  for (const day of [...days].reverse()) {
+    for (const x of byDay.get(day)?.results ?? []) if (!names.has(keyOf(x.property))) names.set(keyOf(x.property), x.property.trim());
+  }
+  const okByDay = new Map([...byDay].map(([day, r]) => [day, new Map(r.results.map((x) => [keyOf(x.property), x.ok]))]));
+
+  const rows: HistoryRow[] = [...names].map(([key, property]) => {
+    let missed = 0, listed = 0;
+    let lastMissed: string | null = null;
+    const cells = days.map((day): HistoryCell => {
+      const rep = okByDay.get(day);
+      if (!rep) return 'none';
+      const ok = rep.get(key);
+      if (ok === undefined) return 'absent';
+      listed++;
+      if (!ok) { missed++; lastMissed = day; }
+      return ok ? 'ok' : 'missing';
+    });
+    return { property, cells, missed, listed, lastMissed };
+  });
+  const order = new Map(rows.map((r, i) => [r, i]));
+  rows.sort((a, b) => b.missed - a.missed || order.get(a)! - order.get(b)!);
+  return { days, reportDays: byDay.size, rows };
+}
+
+/** "12/9" from "2026-12-09". */
+export function fmtIsoDay(iso: string): string {
+  const [, m, d] = iso.split('-').map(Number);
+  return `${m}/${d}`;
 }

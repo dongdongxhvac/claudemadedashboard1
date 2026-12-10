@@ -128,7 +128,10 @@ The app side is `web/src/lib/bmsHeartbeatReport.ts` (latest report,
 "missing since", stale after 24.5 h — the report comes 7 days a week at about 2:34 PM, unlike §09's Mon–Fri heartbeats). The
 Binney wall tile lists **only** the buildings with no heartbeat, flashing
 red, with the last check time in the title row; the manager page's
-"BMS heartbeats" panel lists every building.
+"BMS heartbeats" panel lists every building, and its **Log** link opens
+the look-back — a row per building, a square per day (30 / 90 / 365 days),
+how many reports it missed and when it last did. Reports are never deleted
+from `bms_heartbeat_reports`; that table IS the log.
 
 **Alert emails** (`bms_heartbeat_alert.py`, run at the end of every poll,
 to the same recipient as the Plantlog alerts, sent from `GMAIL_USER`):

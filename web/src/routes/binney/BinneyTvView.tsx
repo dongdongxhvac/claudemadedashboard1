@@ -414,10 +414,11 @@ function PlaceholderTile({ title, line }: { title: string; line: string }) {
  *  last time to check"): the title row carries the time of the last check,
  *  the body lists ONLY the buildings whose heartbeat is missing, each a red
  *  flashing row with the report it went missing in. Nothing missing = one
- *  quiet line. The check's day is said in words ("today 2:34 PM" /
- *  "yesterday 2:34 PM"), and a report past its tolerance is called out in
- *  amber with the day it is from — yesterday's check is not today's
- *  all-clear. The full list of buildings is on the manager page
+ *  quiet line with a small dot, green only when the report is today's. The
+ *  check's day is said in words in the title row ("today 2:34 PM" /
+ *  "yesterday 2:34 PM", yellow when not today), and a report past its
+ *  tolerance is called out in amber with the day it is from — yesterday's
+ *  check is not today's all-clear. The full list of buildings is on the manager page
  *  (BinneyHeartbeatPanel). */
 function HeartbeatTile({ reports, now, loading }: { reports: HeartbeatReport[]; now: Date; loading: boolean }) {
   const board = useMemo(() => heartbeatBoard(reports, now), [reports, now]);
@@ -425,20 +426,25 @@ function HeartbeatTile({ reports, now, loading }: { reports: HeartbeatReport[]; 
     return <PlaceholderTile title="BMS heartbeats" line={loading ? 'Loading…' : 'Waiting for the first Daily Heartbeat Report email'} />;
   }
   const missing = board.rows.filter((r) => !r.ok);
-  const tone = missing.length > 0 ? 'bad' : board.stale ? 'old' : 'ok';
+  // 'prev' = all online, but in yesterday's report: no green until today's is in.
+  const tone = missing.length > 0 ? 'bad' : board.stale ? 'old' : board.fromToday ? 'ok' : 'prev';
   const when = fmtReportWhen(board.report.report_at_utc, now);
+  const border = { ok: '#34d399', prev: '#64748b', bad: '#ef4444', old: '#fbbf24' }[tone];
   return (
-    <section className={`tv-panel tv2-fit btv-hb btv-hb-${tone}`} style={{ borderTopColor: tone === 'ok' ? '#34d399' : tone === 'bad' ? '#ef4444' : '#fbbf24' }}>
+    <section className={`tv-panel tv2-fit btv-hb btv-hb-${tone}`} style={{ borderTopColor: border }}>
       <div className="tv-panel-titlerow">
         <h2 className="tv-panel-title">BMS heartbeats</h2>
-        <div className="tv-panel-meta">as of <b>{when}</b></div>
+        {/* The day of the check is the loudest thing in the row, yellow when
+            it is not today's (user 2026-12-10: "green is too green so the
+            date might be overlooked"). */}
+        <div className="tv-panel-meta"><b className={board.fromToday ? undefined : 'btv-hb-notoday'}>{when}</b></div>
       </div>
       <div className="tv-panel-body">
         {board.stale && (
           <p className="btv-hb-stale">No new report · status is from {when}</p>
         )}
         {missing.length === 0 ? (
-          <p className="btv-hb-allok">All {board.total} buildings online</p>
+          <p className="btv-hb-allok"><span className="btv-hb-dot" />All {board.total} buildings online</p>
         ) : (
           <>
             <p className="btv-hb-count">{missing.length} of {board.total} not receiving heartbeat</p>
@@ -863,9 +869,14 @@ function BinneyTvStyles() {
       /* One building per row, full width: a name is never clipped (user: no clipped names). */
       .btv-hb .tv-panel-title { white-space: nowrap; }
       .btv-hb .tv-panel-meta { letter-spacing: 0.02em; white-space: nowrap; }
-      .btv-hb .tv-panel-meta b { color: #e2e8f0; }
-      .btv-hb-allok { margin: 0; font-size: 0.86vw; font-weight: 700; color: #34d399; }
-      .btv-hb-old .btv-hb-allok { color: #94a3b8; }
+      .btv-hb .tv-panel-meta b { color: #f8fafc; font-size: 0.92vw; font-weight: 800; }
+      .btv-hb .tv-panel-meta b.btv-hb-notoday { color: #fde047; }
+      /* All online is a quiet line with a small dot — green only for today's
+         report, gray while the status is still yesterday's. */
+      .btv-hb-allok { margin: 0; display: flex; align-items: center; gap: 0.4vw; font-size: 0.86vw; font-weight: 600; color: #cbd5e1; }
+      .btv-hb-dot { flex: 0 0 auto; width: 0.55vw; height: 0.55vw; border-radius: 50%; background: #34d399; }
+      .btv-hb-prev .btv-hb-dot, .btv-hb-old .btv-hb-dot { background: #64748b; }
+      .btv-hb-prev .btv-hb-allok, .btv-hb-old .btv-hb-allok { color: #94a3b8; }
       .btv-hb-stale { margin: 0 0 0.25vw; font-size: 0.78vw; font-weight: 700; color: #fcd34d; }
       .btv-hb-count { margin: 0 0 0.3vw; font-size: 0.86vw; font-weight: 800; color: #fca5a5; }
       .btv-hb-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.22vw; }
