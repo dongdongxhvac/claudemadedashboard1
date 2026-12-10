@@ -1,4 +1,4 @@
-// Binney St — Open PMs · Cove. Read only.
+// Binney St — Open PMs (from Cove). Read only.
 //
 // Every open Binney PM from the latest pm12 snapshot: search, an
 // "unassigned only" box (off by default) and the cluster → building
@@ -102,8 +102,7 @@ export function BinneyOpenPmsPanel() {
     <section className="t-card" style={{ padding: '1rem 1.25rem', borderTop: '3px solid var(--color-accent)' }}>
       <div className="flex items-baseline justify-between flex-wrap gap-2 mb-2">
         <div className="flex items-baseline gap-3 flex-wrap">
-          <h2 className="t-section-title" style={{ letterSpacing: '0.04em' }}>Open PMs · Cove</h2>
-          <span className="t-small t-muted">read only — assign in Cove</span>
+          <h2 className="t-section-title" style={{ letterSpacing: '0.04em' }}>Open PMs</h2>
         </div>
         <span className="t-small t-muted">PM snapshot <b className="t-text">{pmAge}</b></span>
       </div>

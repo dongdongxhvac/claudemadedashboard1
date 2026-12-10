@@ -1,12 +1,14 @@
 // §05 — PM audit, the manager dashboard's doorway into /audit (queue, review
 // card, scorecard — docs/pm-audit.md). Shows where this site's weekly review
-// stands; the work itself happens on the audit pages.
+// stands; the work itself happens on the audit pages. UPark shows it as
+// "§05 PM audit"; the Binney manager page passes its own title,
+// "Performance - Detail" (user 2026-12-10).
 import { Link } from 'react-router-dom';
 import { Section } from './Section';
 import { useAuditAccess, useAuditQueue, useAuditWeekRange } from '../hooks/usePmAudit';
 import { auditWeekLabel, type AuditSite } from '../lib/pmAudit';
 
-export function PmAuditPanel({ siteCode }: { siteCode: AuditSite }) {
+export function PmAuditPanel({ siteCode, title = '§05 PM audit' }: { siteCode: AuditSite; title?: string }) {
   const access = useAuditAccess();
   const range = useAuditWeekRange();
   const week = range.data?.latest ?? null;
@@ -21,7 +23,7 @@ export function PmAuditPanel({ siteCode }: { siteCode: AuditSite }) {
 
   return (
     <Section
-      title="§05 PM audit"
+      title={title}
       id="sec-pm-audit"
       subtitle={week ? `week of ${auditWeekLabel(week, siteCode)}` : undefined}
       loading={range.isLoading || queueQ.isLoading}

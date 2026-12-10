@@ -1,4 +1,4 @@
-// Binney St manager view: PTO panel + Workload · Performance (Cove PMs/WOs/
+// Binney St manager view: PTO panel + Performance (Cove PMs/WOs/
 // labor via the Binney pollers, 2026-10-26) + Clusters · Rounds · Weekend
 // (0154, 2026-10-29). Plantlog, BMS alarms, overtime and meters stay
 // deferred until Binney has those data sources.
@@ -89,13 +89,14 @@ export default function BinneyManager() {
               </p>
             )}
             <BinneyPtoPanel />
-            {/* Workload · Performance + PMs closed · Labor — Binney Cove pollers
+            {/* Performance (workload chips + PMs closed · labor) — Binney Cove pollers
                 (COVE_SITE=binney) + migration 0152. Below PTO per user 2026-10-26. */}
             <BinneyWorkloadPanel />
-            {/* §05 — PM audit: this week's review queue for Binney + the way
-                into /audit (docs/pm-audit.md). */}
-            <PmAuditPanel siteCode="binney" />
-            {/* Open PMs · Cove — a read-only list. It was the "Assign PMs"
+            {/* PM audit: this week's review queue for Binney + the way into
+                /audit (docs/pm-audit.md). Titled "Performance - Detail" here
+                (user 2026-12-10); UPark keeps "§05 PM audit". */}
+            <PmAuditPanel siteCode="binney" title="Performance - Detail" />
+            {/* Open PMs — a read-only list. It was the "Assign PMs"
                 panel, the dashboard's one write to Cove; the user had the
                 assign controls removed on 2026-12-10. */}
             <BinneyOpenPmsPanel />

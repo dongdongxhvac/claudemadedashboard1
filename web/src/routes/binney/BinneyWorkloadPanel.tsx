@@ -1,4 +1,4 @@
-// Binney St — Workload · Performance + PMs closed · Labor.
+// Binney St — Performance (titled "Workload · Performance" until 2026-12-10).
 //
 // The manager page's light-theme version of the wall's two tiles
 // (/binney/tv: Workload and PMs closed · labor), fed by the Binney-scoped
@@ -13,9 +13,10 @@
 //   * labor = every active engineer, least hours per workday first, red
 //     under 8.5 h a day; days follow the 4×10 crews through yesterday,
 //     minus BMR holidays and approved full-day PTO.
-// The two halves are headed "Performance - Detail" (the labor table) and
-// "Workload" (the PM chips) — the user's names, 2026-12-10. No list of
-// stale WO numbers, as on the wall: the count chip only.
+// Names are the user's (2026-12-10): the panel is "Performance", its PM
+// chip half is headed "Workload", and "Performance - Detail" is the title
+// of the PM audit panel right below it on the Binney manager page. No list
+// of stale WO numbers, as on the wall: the count chip only.
 import { useMemo } from 'react';
 import { usePtoRequests } from './hooks/useBinneyPto';
 import {
@@ -128,7 +129,7 @@ export function BinneyWorkloadPanel() {
     <section className="t-card" style={{ padding: '1rem 1.25rem', borderTop: '3px solid var(--color-warn)' }}>
       <div className="flex items-baseline justify-between flex-wrap gap-2 mb-3">
         <div className="flex items-baseline gap-3 flex-wrap">
-          <h2 className="t-section-title" style={{ letterSpacing: '0.04em' }}>Workload · Performance</h2>
+          <h2 className="t-section-title" style={{ letterSpacing: '0.04em' }}>Performance</h2>
           {laborNote && (
             <span className="t-small t-warn" style={{ fontWeight: 600 }} title="Per-day hours come from daily Cove labor snapshots; the Binney poller is new, so earlier days in the window have none yet.">
               ⏳ {laborNote}
@@ -155,10 +156,7 @@ export function BinneyWorkloadPanel() {
       <div className="grid gap-6" style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.1fr)' }}>
         {/* ── PMs closed · labor ── */}
         <div>
-          <div className="t-small uppercase tracking-wider">
-            <b className="t-text">Performance - Detail</b>
-            <span className="t-muted"> · PMs closed · labor · last {CREW_WINDOW_DAYS} days</span>
-          </div>
+          <div className="t-small t-muted uppercase tracking-wider">PMs closed · labor · last {CREW_WINDOW_DAYS} days</div>
           <div className="t-small t-muted mt-0.5">
             hrs/days · days = crew schedule through yesterday · holidays + approved PTO excluded
             {' · '}<span style={{ color: 'var(--color-danger)', fontWeight: 600 }}>red = under {LOW_HOURS_PER_DAY} h a day</span>
