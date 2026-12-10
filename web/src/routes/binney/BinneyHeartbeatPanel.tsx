@@ -131,6 +131,9 @@ export function BinneyHeartbeatPanel() {
           <h2 className="t-section-title" style={{ letterSpacing: '0.04em' }}>BMS heartbeats</h2>
           {board.report && (
             <>
+              {/* The time of the check sits right after the title, before the
+                  status it dates (user 2026-12-10: "move the date there"). */}
+              <span className="t-small t-muted">last check <b className="t-text" style={{ fontSize: 14 }}>{when}</b></span>
               <span style={{ fontWeight: 700, color: board.stale ? 'var(--color-text-muted)' : board.missing > 0 ? 'var(--color-danger)' : 'var(--color-ok)' }}>
                 {board.missing > 0 ? `${board.missing} missing` : 'All online'}
               </span>
@@ -143,16 +146,13 @@ export function BinneyHeartbeatPanel() {
             </>
           )}
         </div>
-        <span className="inline-flex items-baseline gap-3">
-          {board.report && (
-            <span className="t-small t-muted">last check <b className="t-text">{when}</b></span>
-          )}
-          {board.report && (
-            <button type="button" onClick={() => setLogOpen((v) => !v)} className="t-small t-accent hover:underline">
-              {logOpen ? 'Hide log' : 'Log'}
-            </button>
-          )}
-        </span>
+        {/* Log stays at the end of the row, bigger and bold (user 2026-12-10). */}
+        {board.report && (
+          <button type="button" onClick={() => setLogOpen((v) => !v)} className="t-accent hover:underline"
+            style={{ fontSize: 15, fontWeight: 700, letterSpacing: '0.04em' }}>
+            {logOpen ? 'HIDE LOG' : 'LOG'}
+          </button>
+        )}
       </div>
 
       {q.isError ? (
