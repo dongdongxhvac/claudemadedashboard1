@@ -35,17 +35,18 @@ import {
 import { useBinneySiteId } from './hooks/useBinneySiteId';
 import { useBinneyClusterIndex, type ClusterIndex, type ClusterPerson } from './hooks/useBinneyClusterIndex';
 import { useBinneyPmRows, useBinneyWoRows, useBinneyLaborDaily, useBinneyPmCloses, useBinneySnapshotAges } from './hooks/useBinneySnapshots';
-import { useSiteReference, useWeekendPlans, useBinneyBuildings, useBinneyDedicated, type BinneyBuilding, type BinneyDedicated } from './hooks/useBinneyOps';
+import { useSiteReference, useWeekendPlans, useBinneyDedicated, type BinneyDedicated } from './hooks/useBinneyOps';
 import { usePtoRequests, isPartialDay, partialDayLabel, type PtoRequest } from './hooks/useBinneyPto';
 
 /** Column order, left to right (see the header comment). */
 const BTV_COLUMNS: ('work' | 'status' | 'rounds')[] = ['work', 'status', 'rounds'];
 const BTV_WIDTHS: Record<'work' | 'status' | 'rounds', string> = { work: '28fr', status: '24fr', rounds: '48fr' };
 
-const WORKLOAD_AHEAD_DAYS = 4;
+const WORKLOAD_AHEAD_DAYS = 30;   // user 2026-12-09: PMs overdue + PMs due in 30 days
+const LOW_HOURS_PER_DAY = 8.5;    // user 2026-12-09: under this in PMs closed · labor is red
 const CREW_WINDOW_DAYS = 8;
 const COVERAGE_DAYS = 7;
-const ONCALL_ROWS = 8;   // weeks listed under the "on call now" card
+const ONCALL_ROWS = 11;  // weeks listed under the "on call now" card
 const HOLIDAY_ISOS = new Set(BMR_HOLIDAYS.map((h) => h.date));
 
 function formatAge(now: Date, ts: string | null | undefined): string {
@@ -86,7 +87,6 @@ function BinneyTvInner() {
   const rotQ = useSiteReference<RoundsRotation>('rounds_rotation');
   const ocQ = useSiteReference<BinneyOncall>('oncall');
   const plansQ = useWeekendPlans();
-  const buildingsQ = useBinneyBuildings();
   const dedicatedQ = useBinneyDedicated();
   const weatherQ = useWeather();
   const focusQ = useActiveFocusItems();
@@ -114,7 +114,7 @@ function BinneyTvInner() {
     ),
     status: (
       <div className="tv2-col" key="status">
-        <ClustersTile buildings={buildingsQ.data ?? []} dedicated={dedicatedQ.data ?? []} pto={pto} idx={idx} now={now} loading={buildingsQ.isLoading || idx.loading} />
+        <ClustersTile dedicated={dedicatedQ.data ?? []} pto={pto} idx={idx} now={now} loading={idx.loading} />
         <PlaceholderTile title="Heartbeats · Plantlog" line="Placeholder · no BMS heartbeat or Plantlog feed for Binney St yet" />
         <PlaceholderTile title="LOTO" line="Placeholder · no Binney St equipment in the building KB yet" />
       </div>
@@ -278,7 +278,7 @@ function WorkloadTile({ pmRows, woRows, people, pmAge, now }: {
     const todayStr = localISODate(todayD);
     const aheadStr = localISODate(addDays(todayD, WORKLOAD_AHEAD_DAYS));
     const byTech = new Map<string, { count: number; overdue: number }>();
-    let overdue = 0, today = 0, ahead = 0;
+    let overdue = 0, due = 0;
     for (const r of pmRows) {
       if (isClosed(r.status) || !r.due_date || r.due_date > aheadStr) continue;
       const raw = (r.assigned_to_name ?? '').trim() || 'Unassigned';
@@ -286,14 +286,13 @@ function WorkloadTile({ pmRows, woRows, people, pmAge, now }: {
       const acc = byTech.get(name) ?? { count: 0, overdue: 0 };
       acc.count++;
       if (r.due_date < todayStr) { overdue++; acc.overdue++; }
-      else if (r.due_date === todayStr) today++;
-      else ahead++;
+      else due++;
       byTech.set(name, acc);
     }
     const cards = Array.from(byTech.entries())
       .map(([name, a]) => ({ name, ...a }))
       .sort((a, b) => b.count - a.count || b.overdue - a.overdue || a.name.localeCompare(b.name));
-    return { cards, overdue, today, ahead, total: overdue + today + ahead };
+    return { cards, overdue, due };
   }, [pmRows, people, now]);
 
   const roster = people.map((p) => p.full_name);
@@ -312,13 +311,17 @@ function WorkloadTile({ pmRows, woRows, people, pmAge, now }: {
       <div className="tv-panel-body tv-wp-body">
         <div className="tv-wp-workload">
           <div className="tv-workload-top">
-            <div className="tv-workload-section-label">
-              Due in {WORKLOAD_AHEAD_DAYS}d + today + overdue · <strong style={{ color: '#f8fafc' }}>{data.total}</strong>
+            {/* The two numbers the user asked for (2026-12-09): open PMs past
+                their due date, and open PMs due today through 30 days out. */}
+            <div className="btv-wl-stats">
+              <div className={`btv-wl-stat${data.overdue > 0 ? ' btv-wl-over' : ''}`}>
+                <b>{data.overdue}</b><span>PMs overdue</span>
+              </div>
+              <div className="btv-wl-stat">
+                <b>{data.due}</b><span>PMs due in {WORKLOAD_AHEAD_DAYS} days</span>
+              </div>
             </div>
-            <div className="tv-workload-section-label" style={{ color: '#94a3b8', letterSpacing: '0.08em' }}>
-              <span style={data.overdue > 0 ? { color: '#fca5a5', fontWeight: 700 } : undefined}>{data.overdue} overdue</span>
-              {' '}· {data.today} today · {data.ahead} next {WORKLOAD_AHEAD_DAYS}d
-            </div>
+            <div className="tv-workload-section-label">By engineer · overdue + next {WORKLOAD_AHEAD_DAYS} days · <span className="btv-wl-late">overdue</span></div>
             {data.cards.length === 0 ? (
               <p className="tv-muted" style={{ fontSize: '1.0vw' }}>Nothing on the board.</p>
             ) : (
@@ -327,7 +330,7 @@ function WorkloadTile({ pmRows, woRows, people, pmAge, now }: {
                   <li key={c.name}>
                     <span className="tv-today-count">{c.count}</span>
                     <span className="tv-today-name">{shortNameIn(c.name, roster)}</span>
-                    {c.overdue > 0 && <span className="tv-today-over">{c.overdue} late</span>}
+                    {c.overdue > 0 && <span className="tv-today-over btv-wl-late" title="overdue">{c.overdue}</span>}
                   </li>
                 ))}
               </ul>
@@ -420,7 +423,7 @@ function CrewTile({ closes, labor, pto, engineers, laborAge, now }: {
       </div>
       <div className="tv-panel-body tv-wp-body">
         <div className="tv-wp-crew">
-          <div className="tv-crew-legend">hrs/days · days = crew schedule through yesterday · holidays + PTO excluded</div>
+          <div className="tv-crew-legend">hrs/days · days = crew schedule through yesterday · holidays + PTO excluded · <span className="btv-low">red = under {LOW_HOURS_PER_DAY} h a day</span></div>
           {rows.length === 0 ? (
             <p className="tv-muted" style={{ fontSize: '1.0vw' }}>No data.</p>
           ) : (
@@ -431,16 +434,21 @@ function CrewTile({ closes, labor, pto, engineers, laborAge, now }: {
                   <span className="tv-crew-colhead">Hrs/d</span>
                   <span className="tv-crew-colhead">PMs</span>
                   <div className="tv-crew-sep" aria-hidden="true" />
-                  {col.map((c) => (
-                    <Fragment key={c.name}>
-                      <span className="tv-crew-name">{shortNameIn(c.name, roster)}</span>
-                      <span className="tv-crew-num">
-                        {Math.round(c.hours)}
-                        <span className={`tv-crew-days ${c.days >= c.fullDays ? 'full' : 'short'}`}>/{c.days}</span>
-                      </span>
-                      <span className="tv-crew-num">{c.pms}</span>
-                    </Fragment>
-                  ))}
+                  {col.map((c) => {
+                    // Under 8.5 logged hours per scheduled day (PTO and holidays
+                    // already out of the days). No workdays = nothing to judge.
+                    const low = c.days > 0 && c.hours / c.days < LOW_HOURS_PER_DAY ? ' btv-low' : '';
+                    return (
+                      <Fragment key={c.name}>
+                        <span className={`tv-crew-name${low}`}>{shortNameIn(c.name, roster)}</span>
+                        <span className={`tv-crew-num${low}`}>
+                          {Math.round(c.hours)}
+                          <span className={`tv-crew-days ${c.days >= c.fullDays ? 'full' : 'short'}`}>/{c.days}</span>
+                        </span>
+                        <span className="tv-crew-num">{c.pms}</span>
+                      </Fragment>
+                    );
+                  })}
                 </div>
               ))}
             </div>
@@ -464,39 +472,30 @@ function PlaceholderTile({ title, line }: { title: string; line: string }) {
   );
 }
 
-// ── Clusters: buildings and engineers (user 2026-12-09) ───────────────────
+// ── Clusters: engineers and floaters (user 2026-12-09) ────────────────────
 
-const ROLE_ROWS: { role: 'round' | 'floater' | 'bms'; label: string }[] = [
-  { role: 'round', label: 'Round' }, { role: 'floater', label: 'Floater' }, { role: 'bms', label: 'BMS' },
-];
+const CREW_TAG: Record<'sunday' | 'saturday' | 'none', string> = { sunday: 'Sun–Wed', saturday: 'Wed–Sat', none: 'Mon–Fri' };
 /** "Assembly Innovation Park" → "AIP" for the small dedicated-building tag. */
 function buildingTag(code: string): string {
   const words = code.trim().split(/\s+/);
   return words.length >= 3 && words.every((w) => /^[A-Za-z]/.test(w)) ? words.map((w) => w[0].toUpperCase()).join('') : code;
 }
 
-/** East | West side by side, each column one cluster: the manager, then two
- *  vertical lists on the same row grid — the buildings of each rounds group
- *  (E1 · E2 / W1 · W2) as short codes in a narrow strip, and beside it the
- *  engineers by role — so building rows line up with engineer rows (user
- *  2026-12-09: one building per full-width line wasted the tile, rows of
- *  codes across the top did not line up). The strip leaves no room for a
- *  crew tag; the only tags are a dedicated building and an amber ½ for a
- *  partial-day PTO (its hours are in the PTO tile). An engineer on approved
- *  full-day PTO today is grayed out. Buildings and
- *  people with no cluster are not listed. */
-function ClustersTile({ buildings, dedicated, pto, idx, now, loading }: {
-  buildings: BinneyBuilding[];
+/** East | West side by side, each column one cluster: the manager, the
+ *  engineers who are not floaters (round and BMS together), then the
+ *  floaters. No building list (user 2026-12-09 removed it after three
+ *  layouts). The tag on the right is the crew, a dedicated building, or the
+ *  hours of a partial-day PTO; an engineer on approved full-day PTO today
+ *  is grayed out. People with no cluster are not listed. */
+function ClustersTile({ dedicated, pto, idx, now, loading }: {
   dedicated: BinneyDedicated[];
   pto: PtoRequest[];
   idx: ClusterIndex;
   now: Date;
   loading: boolean;
 }) {
-  const active = buildings.filter((b) => b.active && b.cluster);
   const engineers = idx.people.filter((p) => p.role === 'engineer' && !p.is_manager && p.cluster);
   const dedicatedOf = new Map(dedicated.map((d) => [d.user_id, d.building_code]));
-  const natural = (x: BinneyBuilding, y: BinneyBuilding) => x.code.localeCompare(y.code, undefined, { numeric: true });
   const todayIso = localISODate(now);
   // Today's approved PTO per person; a full day wins over a partial one.
   const offToday = new Map<string, PtoRequest>();
@@ -505,61 +504,45 @@ function ClustersTile({ buildings, dedicated, pto, idx, now, loading }: {
     const had = offToday.get(r.user_id);
     if (!had || (isPartialDay(had) && !isPartialDay(r))) offToday.set(r.user_id, r);
   }
+  const byName = (x: ClusterPerson, y: ClusterPerson) => x.full_name.localeCompare(y.full_name);
   return (
     <section className="tv-panel btv-cl" style={{ borderTopColor: '#a78bfa' }}>
       <div className="tv-panel-titlerow">
         <h2 className="tv-panel-title">Clusters</h2>
-        <div className="tv-panel-meta"><span className="btv-star">★</span>lead · <span className="btv-cl-key">gray</span> PTO · <span className="btv-cl-part">½</span> part day</div>
+        <div className="tv-panel-meta"><span className="btv-star">★</span>lead · <span className="btv-cl-key">gray</span> PTO today</div>
       </div>
-      {active.length === 0 && engineers.length === 0 ? (
-        <div className="tv-panel-body btv-empty"><p>{loading ? 'Loading…' : 'No buildings or engineers are assigned to a cluster yet.'}</p></div>
+      {engineers.length === 0 ? (
+        <div className="tv-panel-body btv-empty"><p>{loading ? 'Loading…' : 'No engineers are assigned to a cluster yet.'}</p></div>
       ) : (
         <div className="tv-panel-body btv-cl-body">
           {CLUSTERS.map((c) => {
-            const mine = active.filter((b) => b.cluster === c);
-            const groups = Array.from(new Set(mine.map((b) => b.rounds_group ?? ''))).sort();
             const people = engineers.filter((p) => p.cluster === c);
+            const lists = [
+              { label: 'Engineers', list: people.filter((p) => p.cluster_role !== 'floater').sort(byName) },
+              { label: 'Floaters', list: people.filter((p) => p.cluster_role === 'floater').sort(byName) },
+            ];
             return (
               <div key={c} className={`btv-cl-col btv-cl-${c}`}>
                 <div className="btv-cl-head">
                   <span>{c === 'east' ? 'East' : 'West'}</span>
                   <span className="btv-cl-mgr">{idx.managers[c][0]?.full_name ?? ''}</span>
                 </div>
-                <div className="btv-cl-two">
-                  <div className="btv-cl-bl">
-                    {groups.map((g) => {
-                      const list = mine.filter((b) => (b.rounds_group ?? '') === g).sort(natural);
+                {lists.map(({ label, list }) => list.length === 0 ? null : (
+                  <div key={label} className="btv-cl-block">
+                    <div className="btv-cl-row btv-cl-label">{label}<span>{list.length}</span></div>
+                    {list.map((p) => {
+                      const off = offToday.get(p.user_id) ?? null;
+                      const partial = off ? partialDayLabel(off) : null;
+                      const tag = partial ?? (dedicatedOf.has(p.user_id) ? buildingTag(dedicatedOf.get(p.user_id)!) : CREW_TAG[p.crew ?? 'none']);
                       return (
-                        <Fragment key={g || 'none'}>
-                          <div className="btv-cl-row btv-cl-gname">{g || '—'}<span>{list.length}</span></div>
-                          {list.map((b) => <div key={b.id} className="btv-cl-row btv-cl-code">{b.short_code || b.name || b.code}</div>)}
-                        </Fragment>
+                        <div key={p.user_id} className={`btv-cl-row btv-cl-person${off && !partial ? ' btv-cl-off' : ''}`}>
+                          <span className="btv-cl-name">{p.is_lead && <span className="btv-star">★</span>}{p.full_name}</span>
+                          <span className={`btv-cl-tag${partial ? ' btv-cl-part' : ''}`}>{off && !partial ? 'PTO' : tag}</span>
+                        </div>
                       );
                     })}
                   </div>
-                  <div className="btv-cl-en">
-                    {ROLE_ROWS.map(({ role, label }) => {
-                      const list = people.filter((p) => (p.cluster_role ?? 'round') === role).sort((x, y) => x.full_name.localeCompare(y.full_name));
-                      if (list.length === 0) return null;
-                      return (
-                        <Fragment key={role}>
-                          <div className="btv-cl-row btv-cl-label">{label}<span>{list.length}</span></div>
-                          {list.map((p) => {
-                            const off = offToday.get(p.user_id) ?? null;
-                            const partial = off ? partialDayLabel(off) : null;
-                            const tag = partial ? '½' : dedicatedOf.has(p.user_id) ? buildingTag(dedicatedOf.get(p.user_id)!) : null;
-                            return (
-                              <div key={p.user_id} className={`btv-cl-row btv-cl-person${off && !partial ? ' btv-cl-off' : ''}`}>
-                                <span className="btv-cl-name">{p.is_lead && <span className="btv-star">★</span>}{p.full_name}</span>
-                                {tag && <span className={`btv-cl-tag${partial ? ' btv-cl-part' : ''}`} title={partial ?? undefined}>{tag}</span>}
-                              </div>
-                            );
-                          })}
-                        </Fragment>
-                      );
-                    })}
-                  </div>
-                </div>
+                ))}
               </div>
             );
           })}
@@ -846,71 +829,89 @@ function BinneyTvStyles() {
       .btv-work .tv-today-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.28vw; margin-top: 0.2vw; }
       .btv-work .tv-today-list li { display: flex; font-size: 0.8vw; padding: 0.08vw 0.4vw; overflow: hidden; }
       .btv-work .tv-today-name { overflow: hidden; text-overflow: ellipsis; }
-      .btv-work .tv-today-over { margin-left: auto; font-size: 0.64vw; }
+      .btv-work .tv-today-over { margin-left: auto; font-size: 0.7vw; flex: 0 0 auto; }
 
       /* Placeholders: a title and one line, nothing more. */
       .btv-ph { padding-top: 0.35vw !important; padding-bottom: 0.4vw !important; }
       .btv-ph .tv-panel-title { font-size: 0.82vw; color: #94a3b8; }
       .btv-ph p { margin: 0.1vw 0 0; color: #64748b; font-size: 0.72vw; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-      /* Clusters: East | West, buildings by round group, then engineers by role. */
+      /* Clusters: East | West, the engineers then the floaters of each. */
       .btv-cl-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; overflow: hidden; align-content: start; }
-      .btv-cl-col { min-width: 0; display: flex; flex-direction: column; gap: 0.4vw; padding-right: 0.45vw; }
+      .btv-cl-col { min-width: 0; display: flex; flex-direction: column; gap: 0.45vw; padding-right: 0.45vw; }
       .btv-cl-col + .btv-cl-col { border-left: 1px solid #1e293b; padding-left: 0.45vw; padding-right: 0; }
       .btv-cl-key { color: #475569; background: rgba(100, 116, 139, 0.2); border-radius: 3px; padding: 0 0.3vw; }
       .btv-cl-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.4vw; padding: 0.12vw 0.45vw; border-radius: 3px; font-size: 0.95vw; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
       .btv-cl-east .btv-cl-head { color: #93c5fd; background: rgba(59, 130, 246, 0.14); }
       .btv-cl-west .btv-cl-head { color: #fcd34d; background: rgba(245, 158, 11, 0.12); }
       .btv-cl-mgr { font-size: 0.72vw; font-weight: 600; letter-spacing: 0.02em; text-transform: none; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .btv-cl-two { display: grid; grid-template-columns: fit-content(4.2vw) minmax(0, 1fr); column-gap: 0.35vw; align-items: start; }
-      .btv-cl-bl { min-width: 2.3vw; border-radius: 3px; padding: 0 0.22vw; }
-      .btv-cl-east .btv-cl-bl { background: rgba(59, 130, 246, 0.08); }
-      .btv-cl-west .btv-cl-bl { background: rgba(245, 158, 11, 0.07); }
-      .btv-cl-en { min-width: 0; }
-      /* Every line of both lists is one row of the same height, so they line up. */
-      .btv-cl-row { height: 1.6vw; line-height: 1.6vw; font-size: 0.8vw; color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .btv-cl-gname { display: flex; align-items: baseline; justify-content: space-between; gap: 0.3vw; font-size: 0.8vw; font-weight: 800; letter-spacing: 0.06em; }
-      .btv-cl-gname span { font-size: 0.58vw; font-weight: 500; letter-spacing: 0.02em; color: #64748b; }
-      .btv-cl-code { font-variant-numeric: tabular-nums; }
+      .btv-cl-row { height: 1.95vw; line-height: 1.95vw; font-size: 0.82vw; color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .btv-cl-label { display: flex; align-items: baseline; justify-content: space-between; font-size: 0.72vw; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
       .btv-cl-label span { font-weight: 500; letter-spacing: 0.06em; color: #64748b; }
-      .btv-cl-east .btv-cl-gname, .btv-cl-east .btv-cl-label { color: #93c5fd; }
-      .btv-cl-west .btv-cl-gname, .btv-cl-west .btv-cl-label { color: #fcd34d; }
+      .btv-cl-east .btv-cl-label { color: #93c5fd; }
+      .btv-cl-west .btv-cl-label { color: #fcd34d; }
       .btv-cl-person { display: flex; align-items: baseline; justify-content: space-between; gap: 0.25vw; }
       .btv-cl-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
       .btv-cl-tag { flex: 0 0 auto; font-size: 0.58vw; color: #64748b; letter-spacing: 0.02em; }
       .btv-cl-off .btv-cl-name { color: #475569; }
       .btv-cl-off .btv-star { opacity: 0.35; }
-      .btv-cl-part { color: #fbbf24; font-size: 0.8vw; font-weight: 700; }
+      .btv-cl-off .btv-cl-tag { color: #94a3b8; background: rgba(100, 116, 139, 0.22); border-radius: 3px; padding: 0 0.3vw; font-weight: 700; letter-spacing: 0.08em; line-height: 1.5; }
+      .btv-cl-part { color: #fbbf24; }
+
+      /* Workload headline: PMs overdue · PMs due in 30 days. */
+      .btv-wl-stats { display: grid; grid-template-columns: auto 1fr; gap: 0.5vw; margin-bottom: 0.45vw; }
+      .btv-wl-stat { display: flex; align-items: baseline; gap: 0.5vw; padding: 0.15vw 0.6vw; border-radius: 4px; background: rgba(148, 163, 184, 0.08); border-left: 3px solid #475569; }
+      .btv-wl-stat b { font-size: 2.0vw; line-height: 1.15; font-weight: 800; color: #f8fafc; font-variant-numeric: tabular-nums; }
+      .btv-wl-stat span { font-size: 0.7vw; text-transform: uppercase; letter-spacing: 0.06em; color: #94a3b8; white-space: nowrap; }
+      .btv-wl-late { color: #fca5a5; background: rgba(239, 68, 68, 0.18); border-radius: 3px; padding: 0 0.28vw; font-weight: 700; }
+      .btv-wl-over { background: rgba(239, 68, 68, 0.12); border-left-color: #ef4444; }
+      .btv-wl-over b { color: #fca5a5; }
+      .btv-wl-over span { color: #fca5a5; }
+
+      /* PMs closed · labor: under 8.5 h a day. */
+      .btv-crew .btv-low { color: #fca5a5; }
+      .btv-crew .tv-crew-name.btv-low { font-weight: 800; }
+      .tv-crew-legend .btv-low { color: #fca5a5; }
 
       .btv-empty { display: flex; flex-direction: column; justify-content: center; gap: 0.5vw; }
       .btv-empty p { margin: 0; color: #64748b; font-size: 0.9vw; line-height: 1.4; font-style: italic; }
 
-      .btv-week { color: #f8fafc; font-weight: 800; font-size: 1.15vw; letter-spacing: 0.04em; }
+      .btv-week { color: #f8fafc; font-weight: 800; font-size: 0.98vw; letter-spacing: 0.04em; }
       .btv-rr { width: 100%; border-collapse: collapse; table-layout: fixed; }
-      .btv-rr th, .btv-rr td { padding: 0.22vw 0.5vw; text-align: left; font-size: 1.0vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .btv-rr thead th { font-size: 0.95vw; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 800; }
+      .btv-rr th, .btv-rr td { padding: 0.1vw 0.5vw; text-align: left; font-size: 0.84vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .btv-rr thead th { font-size: 0.78vw; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 800; }
       .btv-rr thead th:first-child, .btv-rr tbody th { width: 5.2vw; }
       .btv-rr-east { color: #93c5fd; background: rgba(59, 130, 246, 0.14); }
       .btv-rr-west { color: #fcd34d; background: rgba(245, 158, 11, 0.12); }
-      .btv-rr tbody th { color: #94a3b8; font-weight: 600; font-size: 0.9vw; }
+      .btv-rr tbody th { color: #94a3b8; font-weight: 600; font-size: 0.76vw; }
       .btv-rr tbody tr { border-top: 1px solid #1e293b; }
       .btv-rr tbody td { color: #e2e8f0; }
       .btv-rr-floater { color: #475569; font-style: italic; }
-      .btv-rr-wed { display: flex; flex-direction: column; line-height: 1.15; }
-      .btv-rr-wed .btv-rr-other { font-size: 0.78vw; font-weight: 500; }
+      .btv-rr-wed { display: flex; flex-direction: column; line-height: 1.1; }
+      .btv-rr-wed .btv-rr-other { font-size: 0.68vw; font-weight: 500; }
       .btv-rr-walks { color: #f8fafc; font-weight: 800; text-decoration: underline; text-decoration-color: #38bdf8; text-underline-offset: 0.18vw; }
       .btv-rr-other { color: #94a3b8; }
       .btv-rr-today { background: rgba(56, 189, 248, 0.16); }
       .btv-rr-today th { color: #7dd3fc; font-weight: 800; }
-      .btv-rr-today td { color: #f8fafc; font-weight: 700; font-size: 1.12vw; }
+      .btv-rr-today td { color: #f8fafc; font-weight: 700; font-size: 0.92vw; }
       .btv-rr-shadow th { font-style: italic; color: #64748b; }
-      .btv-rr-shadow td { color: #6ee7b7; font-size: 0.9vw; }
+      .btv-rr-shadow td { color: #6ee7b7; font-size: 0.76vw; }
 
-      .btv-po { display: grid; grid-template-columns: 1fr 1.12fr; gap: 1vw; min-height: 0; }
+      .btv-po { display: grid; grid-template-columns: 1.22fr 1fr; gap: 0.8vw; min-height: 0; }
+      /* PTO coverage: bigger type than UPark's (user 2026-12-09). */
+      .btv-po .tv-cov-days { gap: 0.32vw; }
+      .btv-po .tv-cov-day { padding: 0.26vw 0.5vw; }
+      .btv-po .tv-cov-day-head { font-size: 1.0vw; gap: 0.5vw; }
+      .btv-po .tv-cov-day-label { font-size: 0.78vw; }
+      .btv-po .tv-cov-day-date { font-size: 0.9vw; }
+      .btv-po .tv-cov-day-count { font-size: 1.0vw; }
+      .btv-po .tv-cov-day-in, .btv-po .tv-cov-day-out { font-size: 0.72vw; }
+      .btv-po .tv-cov-day-chips { gap: 0.25vw 0.7vw; margin-top: 0.22vw; }
+      .btv-po .tv-pto-out-chip { font-size: 0.98vw; gap: 0.28vw; }
+      .btv-po .tv-pto-out-type { font-size: 0.66vw; padding: 0 0.26vw; }
       .btv-po-col { display: flex; flex-direction: column; gap: 0.3vw; min-height: 0; overflow: hidden; }
       .btv-hol { font-size: 0.6vw; text-transform: uppercase; letter-spacing: 0.1em; color: #6ee7b7; }
-      .btv-oc { border-left: 1px solid #1e293b; padding-left: 1vw; }
+      .btv-oc { border-left: 1px solid #1e293b; padding-left: 0.8vw; }
       .btv-star { color: #fbbf24; margin-right: 0.22vw; font-size: 0.82em; }
       .btv-oc-name { white-space: nowrap; }
       .btv-oc-head { display: flex; justify-content: space-between; align-items: baseline; }
@@ -920,14 +921,14 @@ function BinneyTvStyles() {
       .btv-oc-row.btv-oc-now { border: 1px solid rgba(252, 165, 165, 0.45); background: rgba(252, 165, 165, 0.10); border-radius: 4px; align-items: center; padding-top: 0.16vw; padding-bottom: 0.16vw; }
       .btv-oc-now .btv-oc-dates { display: flex; flex-direction: column; line-height: 1.15; color: #cbd5e1; padding-top: 0; }
       .btv-oc-tag { font-size: 0.56vw; text-transform: uppercase; letter-spacing: 0.16em; color: #fca5a5; font-weight: 800; }
-      .btv-oc-now .btv-oc-slot > .btv-oc-name { font-size: 1.06vw; font-weight: 800; color: #fecaca; }
+      .btv-oc-now .btv-oc-slot > .btv-oc-name { font-size: 0.98vw; font-weight: 800; color: #fecaca; }
       /* Weeks after it: dates, then the two names in fixed columns. */
       .btv-oc-list { display: flex; flex-direction: column; min-height: 0; overflow: hidden; margin-top: 0.1vw; }
-      .btv-oc-row { display: grid; grid-template-columns: 5.3vw 1fr 1fr; column-gap: 0.7vw; align-items: start; padding: 0.24vw 0.3vw 0.24vw 0.6vw; border-top: 1px solid #1e293b; }
+      .btv-oc-row { display: grid; grid-template-columns: 4.7vw 1fr 1fr; column-gap: 0.5vw; align-items: start; padding: 0.24vw 0.2vw 0.24vw 0.4vw; border-top: 1px solid #1e293b; }
       .btv-oc-row:first-child { border-top: 0; }
-      .btv-oc-dates { color: #94a3b8; font-variant-numeric: tabular-nums; font-size: 0.85vw; padding-top: 0.08vw; white-space: nowrap; }
+      .btv-oc-dates { color: #94a3b8; font-variant-numeric: tabular-nums; font-size: 0.78vw; padding-top: 0.08vw; white-space: nowrap; }
       .btv-oc-slot { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
-      .btv-oc-slot > .btv-oc-name { color: #e2e8f0; font-weight: 600; font-size: 0.98vw; overflow: hidden; text-overflow: ellipsis; }
+      .btv-oc-slot > .btv-oc-name { color: #e2e8f0; font-weight: 600; font-size: 0.92vw; overflow: hidden; text-overflow: ellipsis; }
       .btv-oc-sub { font-size: 0.68vw; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .btv-oc-sub s { color: #64748b; }
       .btv-oc-sub b { color: #cbd5e1; font-weight: 700; }
