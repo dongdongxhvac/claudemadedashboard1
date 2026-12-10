@@ -6,18 +6,19 @@ the user pulls and hard-refreshes. Before every push: `cd web && node --experime
 src/lib/trainingBoard.test.ts && npx tsc -b && npm run lint && npm run build` — lint baseline is
 64 problems (32 errors, 32 warnings) and must not grow.
 
-## Cove writes: PM assignment only (off 2026-11-18, back on 2026-12-09 by the user)
+## Cove writes: none from the dashboard (assign controls removed 2026-12-10 by the user)
 
-The dashboard writes to Cove in exactly one place: the Binney "Assign PMs · Cove" panel
-(`BinneyPmAssignPanel.tsx` → `pm_assign_requests` → `watcher/pm_assign_watcher.py` → Cove `UpdatePMTask`),
-where a manager picks the engineer for each PM. It was switched off on 2026-11-18 (management / liability)
-and the user switched it back on 2026-12-09. One flag controls every layer: Vault `COVE_WRITE_ENABLED`
-(migration 0165, `cove_write_enabled()`), now `true`, plus the VM timer `binney-pm-assign.timer`, now
-enabled. Off = panel renders nothing, the table refuses inserts (trigger + RLS), the watcher returns before
+The dashboard only READS Cove. Its one write was the Binney "Assign PMs · Cove" panel (a manager picked the
+engineer for each PM → `pm_assign_requests` → `watcher/pm_assign_watcher.py` → Cove `UpdatePMTask`): off
+2026-11-18 (management / liability), back on 2026-12-09, and on 2026-12-10 the user had every write control
+removed. The panel is now `BinneyOpenPmsPanel.tsx`, a read-only "Open PMs · Cove" list (search, "unassigned
+only" off by default, cluster switch on the same row), and the hooks that inserted requests are deleted.
+The backend is untouched and still switched on, with nothing feeding it: the table, Vault
+`COVE_WRITE_ENABLED` = `true` (migration 0165, `cove_write_enabled()`) and the VM timer
+`binney-pm-assign.timer`. Off = the table refuses inserts (trigger + RLS) and the watcher returns before
 contacting Cove (`select set_app_secret('COVE_WRITE_ENABLED', 'false');` and
-`systemctl disable --now binney-pm-assign.timer`). Keep the gates. Everything else only READS Cove: do not
-add any other Cove mutation, or anything that assigns without a manager choosing, unless the user
-explicitly asks for it.
+`systemctl disable --now binney-pm-assign.timer`) — flipping it either way is the user's call. Keep the
+gates. Do not add any Cove mutation, or bring the assign controls back, unless the user explicitly asks.
 
 ## PM audit weeks (user 2026-11-23)
 

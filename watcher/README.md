@@ -134,6 +134,11 @@ failed"; the previous mirror stays on screen.
 > and back on: `select set_app_secret('COVE_WRITE_ENABLED', 'true');` and
 > `sudo systemctl enable --now binney-pm-assign.timer`.
 > Everything else in `watcher/` only READS Cove and is not affected.
+>
+> **2026-12-10:** the user had the assign controls removed from the manager
+> page (the panel is now a read-only "Open PMs · Cove" list), so nothing in
+> the dashboard inserts into `pm_assign_requests` any more. This watcher,
+> the flag and the timer were left as they were; it finds no rows.
 
 The only script here that WRITES to Cove. The Binney manager page's
 "Assign PMs · Cove" panel inserts a row into `pm_assign_requests`

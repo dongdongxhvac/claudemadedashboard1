@@ -8,7 +8,7 @@ import { useAuth } from '../../lib/auth';
 import { useCanOpenAdminPage } from '../../hooks/useMe';
 import { BinneyPtoPanel } from './BinneyPtoPanel';
 import { BinneyWorkloadPanel } from './BinneyWorkloadPanel';
-import { BinneyPmAssignPanel } from './BinneyPmAssignPanel';
+import { BinneyOpenPmsPanel } from './BinneyOpenPmsPanel';
 import { BinneyOpsPanel } from './BinneyOpsPanel';
 import { SiteSwitcher } from './SiteSwitcher';
 import { FocusBoardBanner } from '../../components/FocusBoardBanner';
@@ -95,11 +95,10 @@ export default function BinneyManager() {
             {/* §05 — PM audit: this week's review queue for Binney + the way
                 into /audit (docs/pm-audit.md). */}
             <PmAuditPanel siteCode="binney" />
-            {/* Assign PMs · Cove — the dashboard's one write to Cove. Off
-                2026-11-18 (management, liability), back on 2026-12-09
-                (user). Renders nothing while Vault COVE_WRITE_ENABLED is
-                off (migration 0165). */}
-            <BinneyPmAssignPanel />
+            {/* Open PMs · Cove — a read-only list. It was the "Assign PMs"
+                panel, the dashboard's one write to Cove; the user had the
+                assign controls removed on 2026-12-10. */}
+            <BinneyOpenPmsPanel />
             {/* Clusters · Rounds · Weekend — the managers' paper sheets
                 (crews by cluster, buildings → rounds group, Week A/B
                 rotation, weekend PM plan, the weekly hand-out). Migration
