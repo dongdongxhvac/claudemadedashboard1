@@ -4,16 +4,16 @@
 // and kiosk plumbing come from routes/tv/TvView.tsx) with the layout Don
 // sketched 2026-12-08:
 //   ┌── Binney Performance & Status · On-call · Next · weather · clock ──┐
-//   ├───────────────┬───────────────┬────────────────────────────────────┤
-//   │ WORKLOAD      │ HEARTBEATS ·  │ CLUSTER ROUNDS                     │
-//   │  (UPark tile) │ PLANTLOG      │  this week's A/B grid, today lit   │
-//   ├───────────────┼───────────────┼────────────────────────────────────┤
-//   │ PMS CLOSED ·  │ LOTO          │ PTO (next 7 days) · ON-CALL        │
-//   │ LABOR         │               │                                    │
-//   └───────────────┴───────────────┴────────────────────────────────────┘
-// The sketch drew cluster rounds / PTO in the middle and heartbeats / LOTO on
-// the right with a swap arrow between the two columns — read as "swap them",
-// so they are swapped here; BTV_COLUMNS is the one line to flip it back.
+//   ├───────────────┬────────────────────────────────────┬───────────────┤
+//   │ WORKLOAD      │ CLUSTER ROUNDS                     │ CLUSTERS      │
+//   │  (UPark tile) │  this week's A/B grid, today lit   │  engineers    │
+//   ├───────────────┼────────────────────────────────────┼───────────────┤
+//   │ PMS CLOSED ·  │ PTO (next 7 days) · ON-CALL        │ HEARTBEATS    │
+//   │ LABOR         │                                    │ LOTO          │
+//   └───────────────┴────────────────────────────────────┴───────────────┘
+// Rounds / PTO in the middle, clusters and the placeholders on the right —
+// the order the sketch drew. (Its swap arrow was first read as "swap them";
+// the user swapped them back on 2026-12-10.) BTV_COLUMNS is the one line.
 //
 // Data: Cove snapshots scoped to Binney (useBinneySnapshots), the rounds
 // rotation + on-call list (site_reference), weekend plans, Binney PTO.
@@ -39,7 +39,7 @@ import { useSiteReference, useWeekendPlans, useBinneyDedicated, type BinneyDedic
 import { usePtoRequests, isPartialDay, partialDayLabel, type PtoRequest } from './hooks/useBinneyPto';
 
 /** Column order, left to right (see the header comment). */
-const BTV_COLUMNS: ('work' | 'status' | 'rounds')[] = ['work', 'status', 'rounds'];
+const BTV_COLUMNS: ('work' | 'status' | 'rounds')[] = ['work', 'rounds', 'status'];
 const BTV_WIDTHS: Record<'work' | 'status' | 'rounds', string> = { work: '28fr', status: '24fr', rounds: '48fr' };
 
 const WORKLOAD_AHEAD_DAYS = 30;   // user 2026-12-09: PMs overdue + PMs due in 30 days
@@ -115,7 +115,7 @@ function BinneyTvInner() {
     status: (
       <div className="tv2-col" key="status">
         <ClustersTile dedicated={dedicatedQ.data ?? []} pto={pto} idx={idx} now={now} loading={idx.loading} />
-        <PlaceholderTile title="Heartbeats · Plantlog" line="Placeholder · no BMS heartbeat or Plantlog feed for Binney St yet" />
+        <PlaceholderTile grow title="Heartbeats · Plantlog" line="Placeholder · no BMS heartbeat or Plantlog feed for Binney St yet" />
         <PlaceholderTile title="LOTO" line="Placeholder · no Binney St equipment in the building KB yet" />
       </div>
     ),
@@ -462,10 +462,13 @@ function CrewTile({ closes, labor, pto, engineers, laborAge, now }: {
 // ── Tiles with no Binney feed yet ─────────────────────────────────────────
 
 /** A feed Binney St does not have yet: title and one line, content-sized
- *  (user 2026-12-09: heartbeat as a placeholder, LOTO smaller for now). */
-function PlaceholderTile({ title, line }: { title: string; line: string }) {
+ *  (user 2026-12-09: heartbeat as a placeholder, LOTO smaller for now).
+ *  `grow` = the one that takes whatever height the column has left, so the
+ *  Clusters tile above it can be exactly as tall as its lists (user
+ *  2026-12-10: no empty space inside Clusters). */
+function PlaceholderTile({ title, line, grow }: { title: string; line: string; grow?: boolean }) {
   return (
-    <section className="tv-panel tv2-fit btv-ph" style={{ borderTopColor: '#475569' }}>
+    <section className={`tv-panel btv-ph${grow ? '' : ' tv2-fit'}`} style={{ borderTopColor: '#475569' }}>
       <h2 className="tv-panel-title">{title}</h2>
       <p>{line}</p>
     </section>
@@ -506,7 +509,7 @@ function ClustersTile({ dedicated, pto, idx, now, loading }: {
   }
   const byName = (x: ClusterPerson, y: ClusterPerson) => x.full_name.localeCompare(y.full_name);
   return (
-    <section className="tv-panel btv-cl" style={{ borderTopColor: '#a78bfa' }}>
+    <section className="tv-panel tv2-fit btv-cl" style={{ borderTopColor: '#a78bfa' }}>
       <div className="tv-panel-titlerow">
         <h2 className="tv-panel-title">Clusters</h2>
         <div className="tv-panel-meta"><span className="btv-star">★</span>lead · <span className="btv-cl-key">gray</span> PTO today</div>
@@ -838,14 +841,14 @@ function BinneyTvStyles() {
 
       /* Clusters: East | West, the engineers then the floaters of each. */
       .btv-cl-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; overflow: hidden; align-content: start; }
-      .btv-cl-col { min-width: 0; display: flex; flex-direction: column; gap: 0.45vw; padding-right: 0.45vw; }
+      .btv-cl-col { min-width: 0; display: flex; flex-direction: column; gap: 0.3vw; padding-right: 0.45vw; }
       .btv-cl-col + .btv-cl-col { border-left: 1px solid #1e293b; padding-left: 0.45vw; padding-right: 0; }
       .btv-cl-key { color: #475569; background: rgba(100, 116, 139, 0.2); border-radius: 3px; padding: 0 0.3vw; }
       .btv-cl-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.4vw; padding: 0.12vw 0.45vw; border-radius: 3px; font-size: 0.95vw; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
       .btv-cl-east .btv-cl-head { color: #93c5fd; background: rgba(59, 130, 246, 0.14); }
       .btv-cl-west .btv-cl-head { color: #fcd34d; background: rgba(245, 158, 11, 0.12); }
       .btv-cl-mgr { font-size: 0.72vw; font-weight: 600; letter-spacing: 0.02em; text-transform: none; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .btv-cl-row { height: 1.95vw; line-height: 1.95vw; font-size: 0.82vw; color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .btv-cl-row { height: 1.6vw; line-height: 1.6vw; font-size: 0.82vw; color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .btv-cl-label { display: flex; align-items: baseline; justify-content: space-between; font-size: 0.72vw; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
       .btv-cl-label span { font-weight: 500; letter-spacing: 0.06em; color: #64748b; }
       .btv-cl-east .btv-cl-label { color: #93c5fd; }
