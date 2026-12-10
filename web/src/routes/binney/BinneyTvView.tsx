@@ -318,12 +318,14 @@ function WorkloadTile({ pmRows, woRows, people, pmAge, now }: {
     .map((w) => ({ id: w.wo_id ?? '—', days: woDaysSinceUpdate(w, now) }))
     .filter((w): w is { id: string; days: number } => w.days !== null && w.days >= WO_STALE_DAYS)
     .sort((a, b) => b.days - a.days), [woRows, now]);
+  // A 3-digit count leaves less room for the name: those chips are set
+  // tighter, and "Unassigned" (the user's word, 2026-12-10 — not "No one")
+  // in smaller type, so nothing is clipped.
   const chip = (c: { name: string; count: number; overdue: number }) => (
-    <li key={c.name}>
+    <li key={c.name} className={c.count >= 100 ? 'btv-wl-tight' : undefined}>
       <span className="tv-today-count">{c.count}</span>
-      {/* "Unassigned" never fits beside a 3-digit count and the overdue pill. */}
       {c.name === 'Unassigned'
-        ? <span className="tv-today-name btv-wl-none" title="Unassigned">No one</span>
+        ? <span className="tv-today-name btv-wl-none">Unassigned</span>
         : <span className="tv-today-name">{shortNameIn(c.name, roster)}</span>}
       {c.overdue > 0 && <span className="tv-today-over btv-wl-late" title="overdue">{c.overdue}</span>}
     </li>
@@ -359,9 +361,14 @@ function WorkloadTile({ pmRows, woRows, people, pmAge, now }: {
         </div>
         {(staleWos.length > 0 || data.managers.length > 0) && (
           <ul className="tv-today-list btv-wl-foot">
-            <li className="btv-wl-wo" title="Open WOs with no Cove update in 7+ days">
-              {staleWos.length > 0 ? `WO ${WO_STALE_DAYS}d+ no update: ${staleWos.length}` : ''}
-            </li>
+            {/* Count first, as a chip: the old "WO 7d+ no update: 11" text was
+                cut off at the cell edge and read as "1" (user 2026-12-10). */}
+            {staleWos.length > 0 ? (
+              <li className="btv-wl-wo" title="Open WOs with no Cove update in 7+ days">
+                <span className="tv-today-count">{staleWos.length}</span>
+                <span className="btv-wl-wolabel">WO {WO_STALE_DAYS}d+ no update</span>
+              </li>
+            ) : <li className="btv-wl-blank" />}
             {data.managers.map(chip)}
           </ul>
         )}
@@ -597,7 +604,7 @@ function ClusterRoundsTile({ rot, idx, plans, pto, now, loading }: {
 }) {
   const engineerNames = useMemo(() => idx.people.filter((p) => p.role === 'engineer').map((p) => p.full_name), [idx.people]);
   // Approved full-day PTO dates per person: a name on the grid is grayed out
-  // on the days its engineer is off (user 2026-12-10).
+  // on the days its engineer is off (user 2026-12-10; gray only, no strike).
   const offDays = useMemo(() => {
     const m = new Map<string, Set<string>>();
     for (const r of pto) {
@@ -879,13 +886,18 @@ function BinneyTvStyles() {
       .btv-work .tv-wp-workload { flex: 1 1 auto; overflow: hidden; }
       /* Foot row on the chip grid: the stale-WO count, then the managers' chips. */
       .btv-work .btv-wl-foot { flex: 0 0 auto; margin-top: 0.3vw; }
-      .btv-work .tv-today-list li.btv-wl-wo { border-color: transparent; background: none; color: #f87171; font-weight: 700; padding-left: 0.1vw; align-items: center; }
+      .btv-work .tv-today-list li.btv-wl-wo { border-color: rgba(248, 113, 113, 0.45); background: rgba(239, 68, 68, 0.10); }
+      .btv-work .btv-wl-wo .tv-today-count { color: #fca5a5; }
+      .btv-work .btv-wl-wolabel { font-size: 0.66vw; color: #fca5a5; overflow: hidden; text-overflow: ellipsis; }
+      .btv-work .tv-today-list li.btv-wl-blank { border-color: transparent; background: none; }
       .btv-work .tv-today-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.2vw 0.28vw; margin-top: 0.2vw; }
-      .btv-work .tv-today-list li { display: flex; font-size: 0.78vw; line-height: 1.25; padding: 0.04vw 0.4vw; overflow: hidden; }
-      .btv-work .tv-today-count { color: #f8fafc; font-size: 0.9vw; }
+      .btv-work .tv-today-list li { display: flex; font-size: 0.86vw; line-height: 1.25; padding: 0.04vw 0.4vw; overflow: hidden; }
+      .btv-work .tv-today-count { color: #f8fafc; font-size: 1.0vw; }
+      .btv-work .tv-today-list li.btv-wl-tight { padding: 0.04vw 0.3vw; gap: 0.24vw; }
+      .btv-work .btv-wl-tight .tv-today-over { font-size: 0.66vw; padding: 0 0.2vw; }
       .btv-work .tv-today-name { overflow: hidden; text-overflow: ellipsis; }
-      .btv-work .btv-wl-none { font-style: italic; color: #94a3b8; }
-      .btv-work .tv-today-over { margin-left: auto; font-size: 0.66vw; flex: 0 0 auto; }
+      .btv-work .btv-wl-none { font-size: 0.68vw; letter-spacing: -0.01em; color: #94a3b8; }
+      .btv-work .tv-today-over { margin-left: auto; font-size: 0.72vw; flex: 0 0 auto; }
 
       /* Placeholders: a title and one line, nothing more. */
       .btv-ph { padding-top: 0.35vw !important; padding-bottom: 0.4vw !important; }
@@ -951,7 +963,7 @@ function BinneyTvStyles() {
       .btv-rr-wed .btv-rr-other { font-size: 0.68vw; font-weight: 500; }
       .btv-rr-walks { color: #f8fafc; font-weight: 800; text-decoration: underline; text-decoration-color: #38bdf8; text-underline-offset: 0.18vw; }
       .btv-rr-other { color: #94a3b8; }
-      .btv-rr td .btv-rr-off { color: #475569; font-weight: 400; text-decoration: line-through; text-decoration-color: #64748b; }
+      .btv-rr td .btv-rr-off { color: #475569; font-weight: 400; text-decoration: none; }
       .btv-rr-today { background: rgba(56, 189, 248, 0.16); }
       .btv-rr-today th { color: #7dd3fc; font-weight: 800; }
       .btv-rr-today td { color: #f8fafc; font-weight: 700; font-size: 0.92vw; }
