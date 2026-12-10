@@ -29,7 +29,7 @@ import { isClosed, addDays, localISODate } from '../../lib/dashboard';
 import { BMR_HOLIDAYS } from '../../lib/bmrHolidays';
 import {
   type Cluster, type Crew, type DayKey, type GroupCode, type RoundsRotation, type BinneyOncall,
-  DAY_KEYS, DAY_LABELS, weekLetterFor, sundayOf, dayKeyOf, splitNames, shortNameIn, traineesFor, uniqueShortName,
+  DAY_KEYS, DAY_LABELS, weekLetterFor, sundayOf, dayKeyOf, splitNames, shortNameIn, traineesFor, uniqueShortName, resolveName,
   oncallAround, oncallOn, oncallWeekView, isoAddDays, type OncallSlotView,
 } from '../../lib/binneyRounds';
 import { useBinneySiteId } from './hooks/useBinneySiteId';
@@ -121,7 +121,7 @@ function BinneyTvInner() {
     ),
     rounds: (
       <div className="tv2-col" key="rounds">
-        <ClusterRoundsTile rot={rot} idx={idx} plans={plansQ.data ?? []} now={now} loading={rotQ.isLoading} />
+        <ClusterRoundsTile rot={rot} idx={idx} plans={plansQ.data ?? []} pto={pto} now={now} loading={rotQ.isLoading} />
         <PtoOncallTile engineers={engineers} pto={pto} oncall={oncall} idx={idx} now={now} />
       </div>
     ),
@@ -277,22 +277,39 @@ function WorkloadTile({ pmRows, woRows, people, pmAge, now }: {
     const todayD = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const todayStr = localISODate(todayD);
     const aheadStr = localISODate(addDays(todayD, WORKLOAD_AHEAD_DAYS));
+    const managerNames = new Set(people.filter((e) => e.is_manager || e.role === 'manager').map((e) => e.full_name));
+    // Cove's spelling is not always ours ("Ed Nardone" for Edward Nardone):
+    // a name that matches nobody exactly goes through the roster resolver.
+    const resolved = new Map<string, string>();
+    const display = (raw: string): string => {
+      if (raw === 'Unassigned') return raw;
+      const hit = displayByCmms.get(raw);
+      if (hit) return hit;
+      if (!resolved.has(raw)) resolved.set(raw, resolveName(raw, people)?.full_name ?? raw);
+      return resolved.get(raw)!;
+    };
     const byTech = new Map<string, { count: number; overdue: number }>();
     let overdue = 0, due = 0;
     for (const r of pmRows) {
       if (isClosed(r.status) || !r.due_date || r.due_date > aheadStr) continue;
-      const raw = (r.assigned_to_name ?? '').trim() || 'Unassigned';
-      const name = displayByCmms.get(raw) ?? raw;
+      const name = display((r.assigned_to_name ?? '').trim() || 'Unassigned');
       const acc = byTech.get(name) ?? { count: 0, overdue: 0 };
       acc.count++;
       if (r.due_date < todayStr) { overdue++; acc.overdue++; }
       else due++;
       byTech.set(name, acc);
     }
-    const cards = Array.from(byTech.entries())
+    const all = Array.from(byTech.entries())
       .map(([name, a]) => ({ name, ...a }))
       .sort((a, b) => b.count - a.count || b.overdue - a.overdue || a.name.localeCompare(b.name));
-    return { cards, overdue, due };
+    // Engineers by count, the unassigned pile last; the managers' own PMs
+    // sit in the foot row beside the stale-WO count (user 2026-12-10).
+    const managers = all.filter((c) => managerNames.has(c.name));
+    const cards = [
+      ...all.filter((c) => c.name !== 'Unassigned' && !managerNames.has(c.name)),
+      ...all.filter((c) => c.name === 'Unassigned'),
+    ];
+    return { cards, managers, overdue, due };
   }, [pmRows, people, now]);
 
   const roster = people.map((p) => p.full_name);
@@ -301,6 +318,16 @@ function WorkloadTile({ pmRows, woRows, people, pmAge, now }: {
     .map((w) => ({ id: w.wo_id ?? '—', days: woDaysSinceUpdate(w, now) }))
     .filter((w): w is { id: string; days: number } => w.days !== null && w.days >= WO_STALE_DAYS)
     .sort((a, b) => b.days - a.days), [woRows, now]);
+  const chip = (c: { name: string; count: number; overdue: number }) => (
+    <li key={c.name}>
+      <span className="tv-today-count">{c.count}</span>
+      {/* "Unassigned" never fits beside a 3-digit count and the overdue pill. */}
+      {c.name === 'Unassigned'
+        ? <span className="tv-today-name btv-wl-none" title="Unassigned">No one</span>
+        : <span className="tv-today-name">{shortNameIn(c.name, roster)}</span>}
+      {c.overdue > 0 && <span className="tv-today-over btv-wl-late" title="overdue">{c.overdue}</span>}
+    </li>
+  );
 
   return (
     <section className="tv-panel btv-work" style={{ borderTopColor: '#f59e0b' }}>
@@ -326,26 +353,17 @@ function WorkloadTile({ pmRows, woRows, people, pmAge, now }: {
             {data.cards.length === 0 ? (
               <p className="tv-muted" style={{ fontSize: '1.0vw' }}>Nothing on the board.</p>
             ) : (
-              <ul className="tv-today-list">
-                {data.cards.map((c) => (
-                  <li key={c.name}>
-                    <span className="tv-today-count">{c.count}</span>
-                    {/* "Unassigned" never fits beside a 3-digit count and the overdue pill. */}
-                    {c.name === 'Unassigned'
-                      ? <span className="tv-today-name btv-wl-none" title="Unassigned">No one</span>
-                      : <span className="tv-today-name">{shortNameIn(c.name, roster)}</span>}
-                    {c.overdue > 0 && <span className="tv-today-over btv-wl-late" title="overdue">{c.overdue}</span>}
-                  </li>
-                ))}
-              </ul>
+              <ul className="tv-today-list">{data.cards.map(chip)}</ul>
             )}
           </div>
         </div>
-        {staleWos.length > 0 && (
-          <div className="tv-wo-stale-strip" title="Open WOs with no Cove update in 7+ days">
-            <span className="tv-wo-stale-count">WO {WO_STALE_DAYS}d+ no update: {staleWos.length}</span>
-            <span className="tv-wo-stale-list">{staleWos.map((w) => `${w.id} ${w.days}d`).join(' · ')}</span>
-          </div>
+        {(staleWos.length > 0 || data.managers.length > 0) && (
+          <ul className="tv-today-list btv-wl-foot">
+            <li className="btv-wl-wo" title="Open WOs with no Cove update in 7+ days">
+              {staleWos.length > 0 ? `WO ${WO_STALE_DAYS}d+ no update: ${staleWos.length}` : ''}
+            </li>
+            {data.managers.map(chip)}
+          </ul>
         )}
       </div>
     </section>
@@ -569,14 +587,27 @@ function ClustersTile({ dedicated, pto, idx, now, loading }: {
 
 const CLUSTERS: Cluster[] = ['east', 'west'];
 
-function ClusterRoundsTile({ rot, idx, plans, now, loading }: {
+function ClusterRoundsTile({ rot, idx, plans, pto, now, loading }: {
   rot: RoundsRotation | null;
   idx: ClusterIndex;
   plans: NonNullable<ReturnType<typeof useWeekendPlans>['data']>;
+  pto: PtoRequest[];
   now: Date;
   loading: boolean;
 }) {
   const engineerNames = useMemo(() => idx.people.filter((p) => p.role === 'engineer').map((p) => p.full_name), [idx.people]);
+  // Approved full-day PTO dates per person: a name on the grid is grayed out
+  // on the days its engineer is off (user 2026-12-10).
+  const offDays = useMemo(() => {
+    const m = new Map<string, Set<string>>();
+    for (const r of pto) {
+      if (r.status !== 'approved' || isPartialDay(r)) continue;
+      const set = m.get(r.user_id) ?? new Set<string>();
+      for (const d = new Date(r.starts_on + 'T00:00:00'); localISODate(d) <= r.ends_on; d.setDate(d.getDate() + 1)) set.add(localISODate(d));
+      m.set(r.user_id, set);
+    }
+    return m;
+  }, [pto]);
   if (!rot) {
     return (
       <section className="tv-panel tv2-fit" style={{ borderTopColor: '#38bdf8' }}>
@@ -594,6 +625,14 @@ function ClusterRoundsTile({ rot, idx, plans, now, loading }: {
     const p = idx.resolve(token, crew);
     return p ? uniqueShortName(p.full_name, engineerNames) : token;
   };
+  /** One name in a day's cell, grayed out when that engineer is on PTO that day. */
+  const who = (token: string, d: DayKey, crew?: Crew, cls?: string) => {
+    const p = idx.resolve(token, crew);
+    const off = !!p && !!offDays.get(p.user_id)?.has(localISODate(addDays(sun, DAY_KEYS.indexOf(d))));
+    return <span className={[cls, off ? 'btv-rr-off' : ''].filter(Boolean).join(' ') || undefined}>{label(token, crew)}</span>;
+  };
+  const list = (toks: string[], d: DayKey, crew?: Crew) =>
+    toks.map((t, i) => <Fragment key={i}>{i > 0 && ' / '}{who(t, d, crew)}</Fragment>);
   // Weekend rows come from the managers' weekend plan when one is saved for
   // that day: this week's Sunday belongs to the plan that started the
   // Saturday before; this week's Saturday starts its own plan.
@@ -609,7 +648,7 @@ function ClusterRoundsTile({ rot, idx, plans, now, loading }: {
     if (d === 'sun' || d === 'sat') {
       const raw = weekendCell(d, g);
       if (!raw) return <span className="btv-rr-floater">Floater</span>;
-      return <span>{splitNames(raw).map((t) => label(t, d === 'sun' ? 'sunday' : 'saturday')).join(' / ')}</span>;
+      return <span>{list(splitNames(raw), d, d === 'sun' ? 'sunday' : 'saturday')}</span>;
     }
     const raw = rot.weeks?.[week]?.[d]?.[g] ?? '';
     const toks = splitNames(raw);
@@ -622,13 +661,11 @@ function ClusterRoundsTile({ rot, idx, plans, now, loading }: {
       const ordered = [...marked.filter((m) => m.walks), ...marked.filter((m) => !m.walks)];
       return (
         <span className="btv-rr-wed">
-          {ordered.map((m, i) => (
-            <span key={i} className={m.walks ? 'btv-rr-walks' : 'btv-rr-other'}>{label(m.t)}</span>
-          ))}
+          {ordered.map((m, i) => <Fragment key={i}>{who(m.t, d, undefined, m.walks ? 'btv-rr-walks' : 'btv-rr-other')}</Fragment>)}
         </span>
       );
     }
-    return <span>{toks.map((t) => label(t)).join(' / ')}</span>;
+    return <span>{list(toks, d)}</span>;
   };
 
   return (
@@ -840,7 +877,9 @@ function BinneyTvStyles() {
          compact chips so nine rows fit, the stale-WO strip pinned under it. Counts are
          white (user 2026-12-10); only the overdue pill is coloured. */
       .btv-work .tv-wp-workload { flex: 1 1 auto; overflow: hidden; }
-      .btv-work .tv-wo-stale-strip { flex: 0 0 auto; }
+      /* Foot row on the chip grid: the stale-WO count, then the managers' chips. */
+      .btv-work .btv-wl-foot { flex: 0 0 auto; margin-top: 0.3vw; }
+      .btv-work .tv-today-list li.btv-wl-wo { border-color: transparent; background: none; color: #f87171; font-weight: 700; padding-left: 0.1vw; align-items: center; }
       .btv-work .tv-today-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.2vw 0.28vw; margin-top: 0.2vw; }
       .btv-work .tv-today-list li { display: flex; font-size: 0.78vw; line-height: 1.25; padding: 0.04vw 0.4vw; overflow: hidden; }
       .btv-work .tv-today-count { color: #f8fafc; font-size: 0.9vw; }
@@ -912,6 +951,7 @@ function BinneyTvStyles() {
       .btv-rr-wed .btv-rr-other { font-size: 0.68vw; font-weight: 500; }
       .btv-rr-walks { color: #f8fafc; font-weight: 800; text-decoration: underline; text-decoration-color: #38bdf8; text-underline-offset: 0.18vw; }
       .btv-rr-other { color: #94a3b8; }
+      .btv-rr td .btv-rr-off { color: #475569; font-weight: 400; text-decoration: line-through; text-decoration-color: #64748b; }
       .btv-rr-today { background: rgba(56, 189, 248, 0.16); }
       .btv-rr-today th { color: #7dd3fc; font-weight: 800; }
       .btv-rr-today td { color: #f8fafc; font-weight: 700; font-size: 0.92vw; }
