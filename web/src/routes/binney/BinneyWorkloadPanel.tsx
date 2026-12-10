@@ -13,8 +13,9 @@
 //   * labor = every active engineer, least hours per workday first, red
 //     under 8.5 h a day; days follow the 4×10 crews through yesterday,
 //     minus BMR holidays and approved full-day PTO.
-// One thing the wall has no room for stays here: the list of stale WO
-// numbers under the foot row.
+// The two halves are headed "Performance - Detail" (the labor table) and
+// "Workload" (the PM chips) — the user's names, 2026-12-10. No list of
+// stale WO numbers, as on the wall: the count chip only.
 import { useMemo } from 'react';
 import { usePtoRequests } from './hooks/useBinneyPto';
 import {
@@ -111,7 +112,7 @@ export function BinneyWorkloadPanel() {
     <li key={c.name} className="flex items-baseline gap-1.5 rounded px-2 py-1 min-w-0" style={chipStyle}>
       <span className="t-mono t-text" style={{ fontWeight: 700, fontSize: 16 }}>{c.count}</span>
       {c.name === UNASSIGNED ? (
-        <span className="t-muted truncate">Unassigned</span>
+        <span className="t-muted" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>Unassigned</span>
       ) : (
         <span className="t-text inline-flex items-center gap-1 min-w-0">
           <span className="truncate" title={c.name}>{shortNameIn(c.name, roster)}</span>
@@ -154,7 +155,10 @@ export function BinneyWorkloadPanel() {
       <div className="grid gap-6" style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.1fr)' }}>
         {/* ── PMs closed · labor ── */}
         <div>
-          <div className="t-small t-muted uppercase tracking-wider">PMs closed · labor · last {CREW_WINDOW_DAYS} days</div>
+          <div className="t-small uppercase tracking-wider">
+            <b className="t-text">Performance - Detail</b>
+            <span className="t-muted"> · PMs closed · labor · last {CREW_WINDOW_DAYS} days</span>
+          </div>
           <div className="t-small t-muted mt-0.5">
             hrs/days · days = crew schedule through yesterday · holidays + approved PTO excluded
             {' · '}<span style={{ color: 'var(--color-danger)', fontWeight: 600 }}>red = under {LOW_HOURS_PER_DAY} h a day</span>
@@ -203,8 +207,9 @@ export function BinneyWorkloadPanel() {
 
         {/* ── Workload ── */}
         <div>
+          <div className="t-small uppercase tracking-wider"><b className="t-text">Workload</b></div>
           {/* The two totals, due in 30 days first, then overdue. */}
-          <div className="grid gap-2" style={{ gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)' }}>
+          <div className="grid gap-2 mt-1.5" style={{ gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)' }}>
             <div className="flex items-baseline gap-2 rounded px-3 py-1.5" style={{ ...chipStyle, borderLeft: '3px solid var(--color-border)' }}>
               <b className="t-mono t-text" style={{ fontSize: 26, lineHeight: 1.1 }}>{workload.due}</b>
               <span className="t-small t-muted uppercase tracking-wider">PMs due in {WORKLOAD_AHEAD_DAYS} days</span>
@@ -240,9 +245,6 @@ export function BinneyWorkloadPanel() {
               )}
               {workload.managers.map(chip)}
             </ul>
-          )}
-          {staleWos.length > 0 && (
-            <div className="t-small t-mono t-muted mt-2">{staleWos.map((w) => `${w.id} ${w.days}d`).join(' · ')}</div>
           )}
         </div>
       </div>
