@@ -1,44 +1,34 @@
 // Binney St — Workload · Performance + PMs closed · Labor.
 //
-// The two sub-panels of UPark's TV "Workload + Performance" tile
-// (routes/tv/TvView.tsx: WorkloadSection + CrewSection), rebuilt for the
-// Binney manager page in the light theme and fed by the Binney-scoped
-// snapshot hooks (0152). Kept separate from the TV code on purpose — the
-// isolate-new-features rule — the only shared pieces are pure helpers.
-//
-// Binney-specific:
-//   * days-worked denominator follows the 4×10 crews (shifts.crew: Sun–Wed
-//     / Wed–Sat; a null-crew shift is Mon–Fri) instead of UPark's Mon–Fri,
-//     minus BMR holidays and approved full-day PTO, counted through
-//     yesterday like UPark;
-//   * the PM/labor roster includes everyone the Binney pollers fetch, but
-//     the crew table is engineer-level only (managers Balbo / Nardone close
-//     PMs too — they stay off the table, same rule as UPark's wall).
+// The manager page's light-theme version of the wall's two tiles
+// (/binney/tv: Workload and PMs closed · labor), fed by the Binney-scoped
+// snapshot hooks (0152). Same rules as the wall (user 2026-12-10: "apply
+// the same rule as tv kiosk") — they live in lib/binneyWorkload.ts and both
+// screens only draw the result:
+//   * workload = open PMs overdue or due within 30 days, per person; Cove's
+//     spelling matched to the roster ("Ed Nardone" is Edward Nardone);
+//     two totals, due in 30 days then overdue; engineers by count, the
+//     unassigned pile last; the managers' chips in the foot row beside the
+//     stale-WO count;
+//   * labor = every active engineer, least hours per workday first, red
+//     under 8.5 h a day; days follow the 4×10 crews through yesterday,
+//     minus BMR holidays and approved full-day PTO.
+// One thing the wall has no room for stays here: the list of stale WO
+// numbers under the foot row.
 import { useMemo } from 'react';
-import { useEngineers, type EngineerRow } from './hooks/useBinneyEngineers';
-import { usePtoRequests, type PtoRequest } from './hooks/useBinneyPto';
-import { useShifts } from '../../hooks/useShifts';
+import { usePtoRequests } from './hooks/useBinneyPto';
 import {
   useBinneyPmRows, useBinneyWoRows, useBinneyLaborDaily, useBinneyPmCloses, useBinneySnapshotAges,
 } from './hooks/useBinneySnapshots';
 import { woDaysSinceUpdate, WO_STALE_DAYS, type WoRow } from '../../hooks/useCurrentSnapshots';
 import { isClosed, addDays, localISODate } from '../../lib/dashboard';
-import { BMR_HOLIDAYS } from '../../lib/bmrHolidays';
+import { shortNameIn } from '../../lib/binneyRounds';
+import {
+  WORKLOAD_AHEAD_DAYS, LOW_HOURS_PER_DAY, CREW_WINDOW_DAYS, UNASSIGNED,
+  binneyWorkload, binneyCrewRows, isLowHours, type WorkloadCard,
+} from '../../lib/binneyWorkload';
 import { ClusterBadge } from './ClusterBadge';
 import { useBinneyClusterIndex } from './hooks/useBinneyClusterIndex';
-
-const WORKLOAD_AHEAD_DAYS = 4;
-const CREW_WINDOW_DAYS = 8;
-const HOLIDAY_ISOS = new Set(BMR_HOLIDAYS.map((h) => h.date));
-
-type Crew = 'saturday' | 'sunday' | null;
-
-function shortName(fullName: string | null | undefined): string {
-  if (!fullName) return '—';
-  const parts = fullName.trim().split(/\s+/);
-  if (parts.length <= 1) return fullName;
-  return `${parts[0]} ${parts[parts.length - 1][0]}.`;
-}
 
 function formatAge(now: Date, ts: string | null | undefined): string {
   if (!ts) return 'never';
@@ -51,44 +41,11 @@ function formatAge(now: Date, ts: string | null | undefined): string {
   return h % 24 ? `${d}d ${h % 24}h` : `${d}d`;
 }
 
-/** Does this crew work on the given local date? Mirrors BinneyPtoPanel's
- *  crewWorksOn, except an UNASSIGNED shift counts as Mon–Fri here — a
- *  denominator needs a definite schedule, not "every day". */
-function crewWorksOn(crew: Crew | undefined, d: Date): boolean {
-  const dow = d.getDay();
-  if (crew === 'sunday') return dow <= 3;
-  if (crew === 'saturday') return dow >= 3;
-  return dow >= 1 && dow <= 5;
-}
-
-/** Scheduled days in [start, end), capped at end-of-asOf, minus BMR holidays. */
-function scheduledIsos(crew: Crew | undefined, win: { start: Date; end: Date }, asOf: Date): string[] {
-  const cap = new Date(asOf.getFullYear(), asOf.getMonth(), asOf.getDate() + 1);
-  const end = win.end < cap ? win.end : cap;
-  const out: string[] = [];
-  for (const d = new Date(win.start); d < end; d.setDate(d.getDate() + 1)) {
-    if (!crewWorksOn(crew, d)) continue;
-    const iso = localISODate(d);
-    if (HOLIDAY_ISOS.has(iso)) continue;
-    out.push(iso);
-  }
-  return out;
-}
-
-/** Approved full-day PTO ISO dates per user_id (partial days still count as worked). */
-function ptoDaysByUser(pto: PtoRequest[]): Map<string, Set<string>> {
-  const m = new Map<string, Set<string>>();
-  for (const r of pto) {
-    if (r.status !== 'approved') continue;
-    if (r.out_from || r.out_until) continue;
-    const set = m.get(r.user_id) ?? new Set<string>();
-    for (const d = new Date(r.starts_on + 'T00:00:00'); localISODate(d) <= r.ends_on; d.setDate(d.getDate() + 1)) {
-      set.add(localISODate(d));
-    }
-    m.set(r.user_id, set);
-  }
-  return m;
-}
+const overduePill = {
+  background: 'color-mix(in srgb, var(--color-danger) 14%, transparent)', color: 'var(--color-danger)',
+  borderRadius: 4, padding: '0 0.35rem', fontSize: 11, fontWeight: 700,
+} as const;
+const chipGrid = { gridTemplateColumns: 'repeat(auto-fill, minmax(9.5rem, 1fr))' } as const;
 
 export function BinneyWorkloadPanel() {
   const pmQ = useBinneyPmRows();
@@ -96,54 +53,21 @@ export function BinneyWorkloadPanel() {
   const laborQ = useBinneyLaborDaily(CREW_WINDOW_DAYS + 2);
   const closesQ = useBinneyPmCloses(CREW_WINDOW_DAYS + 2);
   const agesQ = useBinneySnapshotAges();
-  const engQ = useEngineers();
-  const shiftsQ = useShifts();
   const ptoQ = usePtoRequests();
-  const clusterIdx = useBinneyClusterIndex(); // 0154: E/W mark next to names
+  // Every active Binney person, managers included, with crew and cluster.
+  const clusterIdx = useBinneyClusterIndex();
 
   // One clock per calendar day: the day-based math below only needs to move
   // when the date does (data refetches drive the rest).
   const todayIso = localISODate(new Date());
   const now = useMemo(() => new Date(), [todayIso]); // eslint-disable-line react-hooks/exhaustive-deps
-  const engineers = useMemo(() => engQ.data ?? [], [engQ.data]);
+  const people = clusterIdx.people;
+  const engineers = useMemo(() => people.filter((p) => p.role === 'engineer' && !p.is_manager), [people]);
+  const roster = useMemo(() => people.map((p) => p.full_name), [people]);
   const neverPolled = agesQ.data && !agesQ.data.pm12 && !agesQ.data.labor;
 
-  // CMMS spelling → display name, for every active Binney person the pollers fetch.
-  const displayByCmms = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const e of engineers) {
-      if (!e.active) continue;
-      if (e.cmms_assignee_name) m.set(e.cmms_assignee_name, e.full_name);
-      m.set(e.full_name, e.full_name);
-    }
-    return m;
-  }, [engineers]);
-
-  // ───────────── Workload: overdue + today + next 4 days, per person
-  const workload = useMemo(() => {
-    const rows = pmQ.data ?? [];
-    const todayD = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const todayStr = localISODate(todayD);
-    const aheadStr = localISODate(addDays(todayD, WORKLOAD_AHEAD_DAYS));
-    type Acc = { count: number; overdue: number };
-    const byTech = new Map<string, Acc>();
-    let overdue = 0, today = 0, ahead = 0;
-    for (const r of rows) {
-      if (isClosed(r.status) || !r.due_date || r.due_date > aheadStr) continue;
-      const raw = (r.assigned_to_name ?? '').trim() || 'Unassigned';
-      const name = displayByCmms.get(raw) ?? raw;
-      const acc = byTech.get(name) ?? { count: 0, overdue: 0 };
-      acc.count++;
-      if (r.due_date < todayStr) { overdue++; acc.overdue++; }
-      else if (r.due_date === todayStr) today++;
-      else ahead++;
-      byTech.set(name, acc);
-    }
-    const cards = Array.from(byTech.entries())
-      .map(([name, a]) => ({ name, ...a }))
-      .sort((a, b) => b.count - a.count || b.overdue - a.overdue || a.name.localeCompare(b.name));
-    return { cards, overdue, today, ahead, total: overdue + today + ahead };
-  }, [pmQ.data, displayByCmms, now]);
+  // ───────────── Workload: overdue + next 30 days, per person (shared rules)
+  const workload = useMemo(() => binneyWorkload(pmQ.data ?? [], people, now), [pmQ.data, people, now]);
 
   const staleWos = useMemo(() => {
     const rows: WoRow[] = woQ.data ?? [];
@@ -154,50 +78,10 @@ export function BinneyWorkloadPanel() {
       .sort((a, b) => b.days - a.days);
   }, [woQ.data, now]);
 
-  // ───────────── Crew: PMs closed + labor hours, last 8 days, hrs/days
-  const crew = useMemo(() => {
-    const crewByShiftId = new Map<string, Crew>((shiftsQ.data ?? []).map((s) => [s.id, s.crew]));
-    const winEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-    const winStart = addDays(winEnd, -CREW_WINDOW_DAYS);
-    const dayCountAsOf = addDays(now, -1);
-    const win = { start: winStart, end: winEnd };
-    const ptoByUser = ptoDaysByUser(ptoQ.data ?? []);
-
-    // Engineer-level crew only; key every CMMS spelling to the profile.
-    const byKey = new Map<string, EngineerRow>();
-    for (const e of engineers) {
-      if (!e.active || e.role !== 'engineer' || e.is_manager) continue;
-      byKey.set(e.full_name, e);
-      if (e.cmms_assignee_name) byKey.set(e.cmms_assignee_name, e);
-    }
-    type Acc = { eng: EngineerRow; pms: number; hours: number };
-    const acc = new Map<string, Acc>();
-    const get = (e: EngineerRow): Acc => {
-      let cur = acc.get(e.user_id);
-      if (!cur) { cur = { eng: e, pms: 0, hours: 0 }; acc.set(e.user_id, cur); }
-      return cur;
-    };
-    for (const c of closesQ.data ?? []) {
-      const e = byKey.get((c.assigned_to_name ?? '').trim());
-      const d = new Date(c.completed_on);
-      if (e && d >= winStart && d < winEnd) get(e).pms++;
-    }
-    for (const l of laborQ.data ?? []) {
-      const e = byKey.get((l.assigned_to_name ?? '').trim());
-      const d = new Date(l.day_et + 'T00:00:00');
-      if (e && d >= winStart && d < winEnd) get(e).hours += l.hours_that_day ?? 0;
-    }
-    const rows = Array.from(acc.values()).map(({ eng, pms, hours }) => {
-      const crewTag = eng.shift_id ? crewByShiftId.get(eng.shift_id) : undefined;
-      const sched = scheduledIsos(crewTag, win, dayCountAsOf);
-      const off = ptoByUser.get(eng.user_id) ?? new Set<string>();
-      const days = sched.filter((iso) => !off.has(iso)).length;
-      return { name: eng.full_name, pms, hours, days, fullDays: sched.length };
-    });
-    // Fewest hours first (UPark rule): surfaces who is light on logged labor.
-    rows.sort((a, b) => a.hours - b.hours || a.pms - b.pms);
-    return rows;
-  }, [closesQ.data, laborQ.data, ptoQ.data, engineers, shiftsQ.data, now]);
+  // ───────────── Crew: PMs closed + labor hours, last 8 days (shared rules)
+  const crew = useMemo(
+    () => binneyCrewRows(closesQ.data ?? [], laborQ.data ?? [], ptoQ.data ?? [], engineers, now),
+    [closesQ.data, laborQ.data, ptoQ.data, engineers, now]);
 
   // Labor hours are derived from daily snapshots, and the Binney labor poller
   // only started 2026-10-26 — until the window's first day has a snapshot the
@@ -216,7 +100,27 @@ export function BinneyWorkloadPanel() {
   const half = Math.ceil(crew.length / 2);
   const cols = [crew.slice(0, half), crew.slice(half)];
 
-  const loading = pmQ.isLoading || engQ.isLoading;
+  const loading = pmQ.isLoading || clusterIdx.loading;
+
+  const badge = (name: string) => {
+    const info = clusterIdx.lookup(name);
+    return <ClusterBadge cluster={info?.cluster} role={info?.role} manager={info?.managerName} size={11} />;
+  };
+  const chipStyle = { background: 'var(--color-bg)', border: '1px solid var(--color-border)' };
+  const chip = (c: WorkloadCard) => (
+    <li key={c.name} className="flex items-baseline gap-1.5 rounded px-2 py-1 min-w-0" style={chipStyle}>
+      <span className="t-mono t-text" style={{ fontWeight: 700, fontSize: 16 }}>{c.count}</span>
+      {c.name === UNASSIGNED ? (
+        <span className="t-muted truncate">Unassigned</span>
+      ) : (
+        <span className="t-text inline-flex items-center gap-1 min-w-0">
+          <span className="truncate" title={c.name}>{shortNameIn(c.name, roster)}</span>
+          {badge(c.name)}
+        </span>
+      )}
+      {c.overdue > 0 && <span className="ml-auto" style={overduePill} title="overdue">{c.overdue}</span>}
+    </li>
+  );
   const err = pmQ.error ?? woQ.error ?? laborQ.error ?? closesQ.error ?? null;
 
   return (
@@ -253,6 +157,7 @@ export function BinneyWorkloadPanel() {
           <div className="t-small t-muted uppercase tracking-wider">PMs closed · labor · last {CREW_WINDOW_DAYS} days</div>
           <div className="t-small t-muted mt-0.5">
             hrs/days · days = crew schedule through yesterday · holidays + approved PTO excluded
+            {' · '}<span style={{ color: 'var(--color-danger)', fontWeight: 600 }}>red = under {LOW_HOURS_PER_DAY} h a day</span>
           </div>
           {crew.length === 0 ? (
             <p className="t-small t-muted mt-2">{loading ? 'Loading…' : 'No data.'}</p>
@@ -269,24 +174,27 @@ export function BinneyWorkloadPanel() {
                   <span className="t-small t-muted uppercase tracking-wider"> </span>
                   <span className="t-small t-muted uppercase tracking-wider text-right">hrs/d</span>
                   <span className="t-small t-muted uppercase tracking-wider text-right">PMs</span>
-                  {col.map((c) => (
-                    <div key={c.name} className="contents">
-                      <span className="t-text inline-flex items-center gap-1">
-                        {shortName(c.name)}
-                        <ClusterBadge cluster={clusterIdx.lookup(c.name)?.cluster} role={clusterIdx.lookup(c.name)?.role} manager={clusterIdx.lookup(c.name)?.managerName} size={11} />
-                      </span>
-                      <span className="t-mono text-right">
-                        {Math.round(c.hours)}
-                        <span
-                          className="t-small"
-                          style={{ color: c.days >= c.fullDays ? 'var(--color-ok)' : 'var(--color-warn)', fontWeight: 600 }}
-                        >
-                          /{c.days}
+                  {col.map((c) => {
+                    const low = isLowHours(c) ? { color: 'var(--color-danger)', fontWeight: 600 } : undefined;
+                    return (
+                      <div key={c.name} className="contents">
+                        <span className="t-text inline-flex items-center gap-1" style={low}>
+                          {shortNameIn(c.name, roster)}
+                          {badge(c.name)}
                         </span>
-                      </span>
-                      <span className="t-mono text-right">{c.pms}</span>
-                    </div>
-                  ))}
+                        <span className="t-mono text-right" style={low}>
+                          {Math.round(c.hours)}
+                          <span
+                            className="t-small"
+                            style={{ color: c.days >= c.fullDays ? 'var(--color-ok)' : 'var(--color-warn)', fontWeight: 600 }}
+                          >
+                            /{c.days}
+                          </span>
+                        </span>
+                        <span className="t-mono text-right">{c.pms}</span>
+                      </div>
+                    );
+                  })}
                 </div>
               ))}
             </div>
@@ -295,42 +203,46 @@ export function BinneyWorkloadPanel() {
 
         {/* ── Workload ── */}
         <div>
-          <div className="t-small t-muted uppercase tracking-wider">
-            Due in {WORKLOAD_AHEAD_DAYS}d + today + overdue · <strong className="t-text">{workload.total}</strong>
-            {workload.overdue > 0 && (
-              <span className="t-warn ml-2" style={{ fontWeight: 700 }}>⚠ {workload.overdue} overdue</span>
-            )}
+          {/* The two totals, due in 30 days first, then overdue. */}
+          <div className="grid gap-2" style={{ gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)' }}>
+            <div className="flex items-baseline gap-2 rounded px-3 py-1.5" style={{ ...chipStyle, borderLeft: '3px solid var(--color-border)' }}>
+              <b className="t-mono t-text" style={{ fontSize: 26, lineHeight: 1.1 }}>{workload.due}</b>
+              <span className="t-small t-muted uppercase tracking-wider">PMs due in {WORKLOAD_AHEAD_DAYS} days</span>
+            </div>
+            <div className="flex items-baseline gap-2 rounded px-3 py-1.5"
+              style={workload.overdue > 0
+                ? { background: 'color-mix(in srgb, var(--color-danger) 10%, var(--color-card))', border: '1px solid color-mix(in srgb, var(--color-danger) 45%, var(--color-border))', borderLeft: '3px solid var(--color-danger)' }
+                : { ...chipStyle, borderLeft: '3px solid var(--color-border)' }}>
+              <b className="t-mono" style={{ fontSize: 26, lineHeight: 1.1, color: workload.overdue > 0 ? 'var(--color-danger)' : 'var(--color-text)' }}>{workload.overdue}</b>
+              <span className="t-small uppercase tracking-wider" style={{ color: workload.overdue > 0 ? 'var(--color-danger)' : 'var(--color-muted)' }}>PMs overdue</span>
+            </div>
           </div>
-          <div className="t-small t-muted mt-0.5">
-            {workload.overdue} overdue · {workload.today} today · {workload.ahead} next {WORKLOAD_AHEAD_DAYS}d
+          <div className="t-small t-muted uppercase tracking-wider mt-2">
+            By engineer · overdue + next {WORKLOAD_AHEAD_DAYS} days · <span style={overduePill}>overdue</span>
           </div>
           {loading ? (
             <p className="t-small t-muted mt-2">Loading…</p>
           ) : workload.cards.length === 0 ? (
             <p className="t-small t-muted mt-2">Nothing on the board.</p>
           ) : (
-            <ul className="flex flex-wrap gap-2 mt-2 list-none p-0 m-0">
-              {workload.cards.map((c) => (
-                <li
-                  key={c.name}
-                  className="flex items-baseline gap-1.5 rounded px-2 py-1"
-                  style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)' }}
-                >
-                  <span className="t-mono" style={{ fontWeight: 700, color: 'var(--color-warn)', fontSize: 16 }}>{c.count}</span>
-                  <span className="t-text inline-flex items-center gap-1">
-                    {shortName(c.name)}
-                    <ClusterBadge cluster={clusterIdx.lookup(c.name)?.cluster} role={clusterIdx.lookup(c.name)?.role} manager={clusterIdx.lookup(c.name)?.managerName} size={11} />
-                  </span>
-                  {c.overdue > 0 && <span className="t-small t-danger">{c.overdue} overdue</span>}
+            <ul className="grid gap-2 mt-2 list-none p-0 m-0" style={chipGrid}>{workload.cards.map(chip)}</ul>
+          )}
+          {/* Foot row: the stale-WO count as a chip, then the managers' own PMs. */}
+          {(staleWos.length > 0 || workload.managers.length > 0) && (
+            <ul className="grid gap-2 mt-3 list-none p-0 m-0" style={chipGrid}>
+              {staleWos.length > 0 && (
+                <li className="flex items-baseline gap-1.5 rounded px-2 py-1 min-w-0"
+                  style={{ background: 'color-mix(in srgb, var(--color-danger) 10%, var(--color-card))', border: '1px solid color-mix(in srgb, var(--color-danger) 45%, var(--color-border))' }}
+                  title={`Open WOs with no Cove update in ${WO_STALE_DAYS}+ days`}>
+                  <span className="t-mono" style={{ fontWeight: 700, fontSize: 16, color: 'var(--color-danger)' }}>{staleWos.length}</span>
+                  <span className="t-small truncate" style={{ color: 'var(--color-danger)', fontWeight: 600 }}>WO {WO_STALE_DAYS}d+ no update</span>
                 </li>
-              ))}
+              )}
+              {workload.managers.map(chip)}
             </ul>
           )}
           {staleWos.length > 0 && (
-            <div className="t-small mt-3" title={`Open WOs with no Cove update in ${WO_STALE_DAYS}+ days`}>
-              <span className="t-danger" style={{ fontWeight: 700 }}>WO {WO_STALE_DAYS}d+ no update: {staleWos.length}</span>
-              <span className="t-mono t-muted ml-2">{staleWos.map((w) => `${w.id} ${w.days}d`).join(' · ')}</span>
-            </div>
+            <div className="t-small t-mono t-muted mt-2">{staleWos.map((w) => `${w.id} ${w.days}d`).join(' · ')}</div>
           )}
         </div>
       </div>

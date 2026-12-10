@@ -26,10 +26,13 @@ import { useWeather, weatherDescription } from '../../hooks/useWeather';
 import { useActiveFocusItems } from '../../hooks/useFocusBoard';
 import { woDaysSinceUpdate, WO_STALE_DAYS } from '../../hooks/useCurrentSnapshots';
 import { isClosed, addDays, localISODate } from '../../lib/dashboard';
-import { BMR_HOLIDAYS } from '../../lib/bmrHolidays';
+import {
+  WORKLOAD_AHEAD_DAYS, LOW_HOURS_PER_DAY, CREW_WINDOW_DAYS, UNASSIGNED, BINNEY_HOLIDAY_ISOS as HOLIDAY_ISOS,
+  crewWorksOn, binneyWorkload, binneyCrewRows, isLowHours,
+} from '../../lib/binneyWorkload';
 import {
   type Cluster, type Crew, type DayKey, type GroupCode, type RoundsRotation, type BinneyOncall,
-  DAY_KEYS, DAY_LABELS, weekLetterFor, sundayOf, dayKeyOf, splitNames, shortNameIn, traineesFor, uniqueShortName, resolveName,
+  DAY_KEYS, DAY_LABELS, weekLetterFor, sundayOf, dayKeyOf, splitNames, shortNameIn, traineesFor, uniqueShortName,
   oncallAround, oncallOn, oncallWeekView, isoAddDays, type OncallSlotView,
 } from '../../lib/binneyRounds';
 import { useBinneySiteId } from './hooks/useBinneySiteId';
@@ -42,12 +45,8 @@ import { usePtoRequests, isPartialDay, partialDayLabel, type PtoRequest } from '
 const BTV_COLUMNS: ('work' | 'status' | 'rounds')[] = ['work', 'rounds', 'status'];
 const BTV_WIDTHS: Record<'work' | 'status' | 'rounds', string> = { work: '28fr', status: '24fr', rounds: '48fr' };
 
-const WORKLOAD_AHEAD_DAYS = 30;   // user 2026-12-09: PMs overdue + PMs due in 30 days
-const LOW_HOURS_PER_DAY = 8.5;    // user 2026-12-09: under this in PMs closed · labor is red
-const CREW_WINDOW_DAYS = 8;
 const COVERAGE_DAYS = 7;
 const ONCALL_ROWS = 11;  // weeks listed under the "on call now" card
-const HOLIDAY_ISOS = new Set(BMR_HOLIDAYS.map((h) => h.date));
 
 function formatAge(now: Date, ts: string | null | undefined): string {
   if (!ts) return '—';
@@ -57,14 +56,6 @@ function formatAge(now: Date, ts: string | null | undefined): string {
   if (h < 1) return 'fresh';
   if (h < 24) return `${h}h old`;
   return `${Math.floor(h / 24)}d old`;
-}
-
-/** Binney 4×10 crews: Sun–Wed, Wed–Sat; no crew = the Mon–Fri shift. */
-function crewWorksOn(crew: Crew | undefined, d: Date): boolean {
-  const dow = d.getDay();
-  if (crew === 'sunday') return dow <= 3;
-  if (crew === 'saturday') return dow >= 3;
-  return dow >= 1 && dow <= 5;
 }
 
 export default function BinneyTvView() {
@@ -268,49 +259,9 @@ function WorkloadTile({ pmRows, woRows, people, pmAge, now }: {
   pmAge: string;
   now: Date;
 }) {
-  const data = useMemo(() => {
-    const displayByCmms = new Map<string, string>();
-    for (const e of people) {
-      if (e.cmms_assignee_name) displayByCmms.set(e.cmms_assignee_name, e.full_name);
-      displayByCmms.set(e.full_name, e.full_name);
-    }
-    const todayD = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const todayStr = localISODate(todayD);
-    const aheadStr = localISODate(addDays(todayD, WORKLOAD_AHEAD_DAYS));
-    const managerNames = new Set(people.filter((e) => e.is_manager || e.role === 'manager').map((e) => e.full_name));
-    // Cove's spelling is not always ours ("Ed Nardone" for Edward Nardone):
-    // a name that matches nobody exactly goes through the roster resolver.
-    const resolved = new Map<string, string>();
-    const display = (raw: string): string => {
-      if (raw === 'Unassigned') return raw;
-      const hit = displayByCmms.get(raw);
-      if (hit) return hit;
-      if (!resolved.has(raw)) resolved.set(raw, resolveName(raw, people)?.full_name ?? raw);
-      return resolved.get(raw)!;
-    };
-    const byTech = new Map<string, { count: number; overdue: number }>();
-    let overdue = 0, due = 0;
-    for (const r of pmRows) {
-      if (isClosed(r.status) || !r.due_date || r.due_date > aheadStr) continue;
-      const name = display((r.assigned_to_name ?? '').trim() || 'Unassigned');
-      const acc = byTech.get(name) ?? { count: 0, overdue: 0 };
-      acc.count++;
-      if (r.due_date < todayStr) { overdue++; acc.overdue++; }
-      else due++;
-      byTech.set(name, acc);
-    }
-    const all = Array.from(byTech.entries())
-      .map(([name, a]) => ({ name, ...a }))
-      .sort((a, b) => b.count - a.count || b.overdue - a.overdue || a.name.localeCompare(b.name));
-    // Engineers by count, the unassigned pile last; the managers' own PMs
-    // sit in the foot row beside the stale-WO count (user 2026-12-10).
-    const managers = all.filter((c) => managerNames.has(c.name));
-    const cards = [
-      ...all.filter((c) => c.name !== 'Unassigned' && !managerNames.has(c.name)),
-      ...all.filter((c) => c.name === 'Unassigned'),
-    ];
-    return { cards, managers, overdue, due };
-  }, [pmRows, people, now]);
+  // The rules (window, name matching, order, managers apart) are shared
+  // with the manager page: lib/binneyWorkload.ts.
+  const data = useMemo(() => binneyWorkload(pmRows, people, now), [pmRows, people, now]);
 
   const roster = people.map((p) => p.full_name);
   const staleWos = useMemo(() => woRows
@@ -324,7 +275,7 @@ function WorkloadTile({ pmRows, woRows, people, pmAge, now }: {
   const chip = (c: { name: string; count: number; overdue: number }) => (
     <li key={c.name} className={c.count >= 100 ? 'btv-wl-tight' : undefined}>
       <span className="tv-today-count">{c.count}</span>
-      {c.name === 'Unassigned'
+      {c.name === UNASSIGNED
         ? <span className="tv-today-name btv-wl-none">Unassigned</span>
         : <span className="tv-today-name">{shortNameIn(c.name, roster)}</span>}
       {c.overdue > 0 && <span className="tv-today-over btv-wl-late" title="overdue">{c.overdue}</span>}
@@ -379,8 +330,6 @@ function WorkloadTile({ pmRows, woRows, people, pmAge, now }: {
 
 // ── PMs closed · labor ────────────────────────────────────────────────────
 
-type CrewRow = { name: string; pms: number; hours: number; days: number; fullDays: number };
-
 function CrewTile({ closes, labor, pto, engineers, laborAge, now }: {
   closes: NonNullable<ReturnType<typeof useBinneyPmCloses>['data']>;
   labor: NonNullable<ReturnType<typeof useBinneyLaborDaily>['data']>;
@@ -389,57 +338,8 @@ function CrewTile({ closes, labor, pto, engineers, laborAge, now }: {
   laborAge: string;
   now: Date;
 }) {
-  const rows = useMemo((): CrewRow[] => {
-    const winEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-    const winStart = addDays(winEnd, -CREW_WINDOW_DAYS);
-    // Days are counted through yesterday (today's labor is half-written).
-    const cap = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const byKey = new Map<string, ClusterPerson>();
-    for (const e of engineers) {
-      byKey.set(e.full_name, e);
-      if (e.cmms_assignee_name) byKey.set(e.cmms_assignee_name, e);
-    }
-    // Approved full-day PTO dates per person.
-    const off = new Map<string, Set<string>>();
-    for (const r of pto) {
-      if (r.status !== 'approved' || isPartialDay(r)) continue;
-      const set = off.get(r.user_id) ?? new Set<string>();
-      for (const d = new Date(r.starts_on + 'T00:00:00'); localISODate(d) <= r.ends_on; d.setDate(d.getDate() + 1)) set.add(localISODate(d));
-      off.set(r.user_id, set);
-    }
-    // Every active engineer gets a row, hours or not — a blank week is the point.
-    const acc = new Map<string, { eng: ClusterPerson; pms: number; hours: number }>();
-    for (const e of engineers) acc.set(e.user_id, { eng: e, pms: 0, hours: 0 });
-    for (const c of closes) {
-      const e = byKey.get((c.assigned_to_name ?? '').trim());
-      const d = new Date(c.completed_on);
-      if (e && d >= winStart && d < winEnd) acc.get(e.user_id)!.pms++;
-    }
-    for (const l of labor) {
-      const e = byKey.get((l.assigned_to_name ?? '').trim());
-      const d = new Date(l.day_et + 'T00:00:00');
-      if (e && d >= winStart && d < winEnd) acc.get(e.user_id)!.hours += l.hours_that_day ?? 0;
-    }
-    return Array.from(acc.values()).map(({ eng, pms, hours }) => {
-      let fullDays = 0, days = 0;
-      const mine = off.get(eng.user_id);
-      for (const d = new Date(winStart); d < cap; d.setDate(d.getDate() + 1)) {
-        if (!crewWorksOn(eng.crew, d)) continue;
-        const iso = localISODate(d);
-        if (HOLIDAY_ISOS.has(iso)) continue;
-        fullDays++;
-        if (!mine?.has(iso)) days++;
-      }
-      return { name: eng.full_name, pms, hours, days, fullDays };
-    // Hours per workday, least first (user 2026-12-08); anyone with no
-    // workdays in the window (off the whole stretch) goes to the bottom.
-    }).sort((a, b) => {
-      if ((a.days === 0) !== (b.days === 0)) return a.days === 0 ? 1 : -1;
-      const ra = a.days ? a.hours / a.days : a.hours;
-      const rb = b.days ? b.hours / b.days : b.hours;
-      return ra - rb || a.pms - b.pms || a.name.localeCompare(b.name);
-    });
-  }, [closes, labor, pto, engineers, now]);
+  // Shared with the manager page: lib/binneyWorkload.ts.
+  const rows = useMemo(() => binneyCrewRows(closes, labor, pto, engineers, now), [closes, labor, pto, engineers, now]);
 
   const half = Math.ceil(rows.length / 2);
   const cols = [rows.slice(0, half), rows.slice(half)];
@@ -464,9 +364,7 @@ function CrewTile({ closes, labor, pto, engineers, laborAge, now }: {
                   <span className="tv-crew-colhead">PMs</span>
                   <div className="tv-crew-sep" aria-hidden="true" />
                   {col.map((c) => {
-                    // Under 8.5 logged hours per scheduled day (PTO and holidays
-                    // already out of the days). No workdays = nothing to judge.
-                    const low = c.days > 0 && c.hours / c.days < LOW_HOURS_PER_DAY ? ' btv-low' : '';
+                    const low = isLowHours(c) ? ' btv-low' : '';
                     return (
                       <Fragment key={c.name}>
                         <span className={`tv-crew-name${low}`}>{shortNameIn(c.name, roster)}</span>
