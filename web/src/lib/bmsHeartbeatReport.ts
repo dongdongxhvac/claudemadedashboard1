@@ -12,9 +12,10 @@
 //    the report it first went missing in (walking back through consecutive
 //    reports), so the wall can say "since 12/7".
 //  - A report that is too old is not an all-clear: `stale` is true and the
-//    surfaces say so. Tolerance is weekday-aware, the same rule as UPark's
-//    per-BMS heartbeats (TvView isHeartbeatStale): 28 h on a weekday, a
-//    Friday report is still good through Monday noon.
+//    surfaces say so. Binney's report comes every day, weekends included
+//    (user 2026-12-10: "binney is 7 days a week"), so the tolerance is a flat
+//    REPORT_STALE_HOURS — a day plus slack for a late flow run. UPark's
+//    per-BMS heartbeats are Mon–Fri and keep their own weekday-aware rule.
 
 export type HeartbeatResult = { property: string; ok: boolean };
 
@@ -51,14 +52,13 @@ export type HeartbeatBoard = {
 /** Reports to keep on hand for the "missing since" walk. */
 export const HEARTBEAT_HISTORY = 21;
 
-/** True when the newest report is older than the weekday-aware tolerance. */
-export function isReportStale(hoursSince: number, now: Date): boolean {
-  const et = new Date(now.toLocaleString('en-US', { timeZone: 'America/New_York' }));
-  const dow = et.getDay();
-  if (dow === 0) return hoursSince > 76;
-  if (dow === 6) return hoursSince > 52;
-  if (dow === 1 && et.getHours() < 12) return hoursSince > 80;
-  return hoursSince > 28;
+/** A report is due every day of the week; past this many hours the newest
+ *  one is stale. */
+export const REPORT_STALE_HOURS = 28;
+
+/** True when the newest report is older than the tolerance. */
+export function isReportStale(hoursSince: number): boolean {
+  return hoursSince > REPORT_STALE_HOURS;
 }
 
 const keyOf = (property: string) => property.trim().toLowerCase();
@@ -97,7 +97,7 @@ export function heartbeatBoard(reports: HeartbeatReport[], now: Date): Heartbeat
   const hoursSince = (now.getTime() - new Date(report.report_at_utc).getTime()) / 3_600_000;
   return {
     report, rows, total: rows.length, missing, online: rows.length - missing,
-    hoursSince, stale: isReportStale(hoursSince, now),
+    hoursSince, stale: isReportStale(hoursSince),
   };
 }
 
