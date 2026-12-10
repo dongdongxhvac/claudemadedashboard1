@@ -121,27 +121,26 @@ failed"; the previous mirror stays on screen.
 
 ## Cove PM assign watcher (`pm_assign_watcher.py`) — Binney manager page
 
-> **ON since 2026-12-09** (switched off 2026-11-18 by a management decision
-> on liability; the user switched it back on). One switch turns every layer
-> off and on: the Vault secret `COVE_WRITE_ENABLED` (migration 0165), read
-> through `cove_write_enabled()`. While it is off the panel is hidden,
-> `pm_assign_requests` refuses every insert, and this watcher returns
-> without contacting Cove. To switch off again:
+> **OFF since 2026-12-10.** History: off 2026-11-18 (management decision on
+> liability), back on 2026-12-09, and on 2026-12-10 the user had the assign
+> controls removed from the manager page (the panel is now a read-only
+> "Open PMs · Cove" list, nothing in the dashboard inserts into
+> `pm_assign_requests`) and this path switched off. One switch covers every
+> layer: the Vault secret `COVE_WRITE_ENABLED` (migration 0165), read
+> through `cove_write_enabled()`, now `false` — `pm_assign_requests`
+> refuses every insert and this watcher returns without contacting Cove —
+> and the VM timer `binney-pm-assign.timer` is disabled. How it was done:
 >
 >     select set_app_secret('COVE_WRITE_ENABLED', 'false');   -- Supabase
 >     sudo systemctl disable --now binney-pm-assign.timer     # VM
 >
-> and back on: `select set_app_secret('COVE_WRITE_ENABLED', 'true');` and
-> `sudo systemctl enable --now binney-pm-assign.timer`.
+> Back on would be `select set_app_secret('COVE_WRITE_ENABLED', 'true');`
+> and `sudo systemctl enable --now binney-pm-assign.timer`, plus an assign
+> control in the dashboard again — only on the user's explicit ask.
 > Everything else in `watcher/` only READS Cove and is not affected.
->
-> **2026-12-10:** the user had the assign controls removed from the manager
-> page (the panel is now a read-only "Open PMs · Cove" list), so nothing in
-> the dashboard inserts into `pm_assign_requests` any more. This watcher,
-> the flag and the timer were left as they were; it finds no rows.
 
 The only script here that WRITES to Cove. The Binney manager page's
-"Assign PMs · Cove" panel inserts a row into `pm_assign_requests`
+"Assign PMs · Cove" panel (removed 2026-12-10) inserted a row into `pm_assign_requests`
 (migration 0156); this watcher (per-minute systemd timer) claims pending rows
 and runs Cove's `UpdatePMTask` mutation for each — captured from
 manage.cove.is DevTools on 2026-11-05:

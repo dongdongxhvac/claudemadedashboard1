@@ -1,5 +1,7 @@
 #!/bin/bash
-# ON since 2026-12-09 (off 2026-11-18 → 2026-12-09, management / liability).
+# OFF since 2026-12-10 (the user had the dashboard's assign controls removed
+# and the timer disabled; earlier off 2026-11-18, on 2026-12-09). Do not
+# re-run this on the VM unless the user asks for PM assignment back.
 # The watcher does nothing while Vault COVE_WRITE_ENABLED is off (migration
 # 0165): it starts, sees the switch, and exits.
 # To remove it from the VM:  sudo ./install_binney_pm_assign_linux.sh uninstall
